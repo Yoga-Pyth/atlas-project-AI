@@ -1,4 +1,3 @@
-
 import pytest
 
 from atlas_project_ai.models import Answer
@@ -9,7 +8,7 @@ def test_create_answer():
         answer_id="A001",
         ticket_id="T001",
         text="Please reset your password",
-        confidence=0.95
+        confidence=0.95,
     )
 
     assert answer.answer_id == "A001"
@@ -19,11 +18,7 @@ def test_create_answer():
 
 
 def test_answer_default_confidence():
-    answer = Answer(
-        "A001",
-        "T001",
-        "Please reset your password"
-    )
+    answer = Answer("A001", "T001", "Please reset your password")
 
     assert answer.confidence == 1.0
 

@@ -426,3 +426,20 @@ git push -u origin day-2-project
 5. Enter the title: `day-2-project and Quality Gates`.
 6. Click Create Pull Request.
 7. Review and merge after approval.
+
+---
+
+# Atlas Copilot – Day 3
+## Data Ingestion Pipeline
+
+Run the following commands from the project root:
+
+| Step | Command | Purpose |
+|---|---|---|
+| 1 | `uv sync` | Install dependencies |
+| 2 | `uv run atlas-ingest` | Run ingestion and write the corpus to `data/corpus.json` |
+| 3 | `uv run pytest` | Run tests |
+| 4 | `uv run pytest --cov=atlas_project_ai --cov-report=term-missing` | Check coverage |
+| 5 | `uv run ruff check .` | Check code quality |
+| 6 | `uv run ruff format .` | Format code |
+

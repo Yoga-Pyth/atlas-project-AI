@@ -1,4 +1,3 @@
-
 import pytest
 
 from atlas_project_ai.models import Document
@@ -9,7 +8,7 @@ def test_create_document():
         document_id="D001",
         title="Python Guide",
         content="Python programming basics",
-        source="Knowledge Base"
+        source="Knowledge Base",
     )
 
     assert document.document_id == "D001"

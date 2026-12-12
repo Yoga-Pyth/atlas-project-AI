@@ -1,0 +1,65 @@
+[
+  {
+    "id": "md:api_guide",
+    "record_type": "document",
+    "title": "Internal API Troubleshooting Guide",
+    "content": "# Internal API Troubleshooting Guide\n\nAn API allows systems to exchange data through defined endpoints.\n\n## Common checks\n- Confirm the endpoint URL.\n- Check authentication credentials.\n- Inspect the HTTP status code.\n- Retry temporary server errors with backoff.",
+    "source": "data\\markdown\\api_guide.md",
+    "created_at": "2026-12-12T17:04:06Z",
+    "metadata": {
+      "file_name": "api_guide.md",
+      "format": "markdown"
+    }
+  },
+  {
+    "id": "md:python_basics",
+    "record_type": "document",
+    "title": "Python Basics for Support Engineers",
+    "content": "# Python Basics for Support Engineers\n\nPython is a programming language used to automate tasks and build applications.\n\n## Variables\nVariables store values such as strings, numbers, and booleans.\n\n## Functions\nFunctions group reusable instructions. A function is defined with the `def` keyword.",
+    "source": "data\\markdown\\python_basics.md",
+    "created_at": "2026-12-12T17:04:06Z",
+    "metadata": {
+      "file_name": "python_basics.md",
+      "format": "markdown"
+    }
+  },
+  {
+    "id": "ticket:1001",
+    "record_type": "ticket",
+    "title": "Login failure",
+    "content": "User cannot sign in after password reset",
+    "source": "data\\tickets.csv",
+    "created_at": "2026-12-01T09:30:00Z",
+    "metadata": {
+      "status": "open",
+      "priority": "high",
+      "ticket_id": "1001"
+    }
+  },
+  {
+    "id": "ticket:1002",
+    "record_type": "ticket",
+    "title": "Slow dashboard",
+    "content": "Dashboard takes more than ten seconds to load",
+    "source": "data\\tickets.csv",
+    "created_at": "2026-12-02T10:00:00Z",
+    "metadata": {
+      "status": "open",
+      "priority": "medium",
+      "ticket_id": "1002"
+    }
+  },
+  {
+    "id": "ticket:1003",
+    "record_type": "ticket",
+    "title": "Missing report",
+    "content": "Monthly report is not visible in downloads",
+    "source": "data\\tickets.csv",
+    "created_at": "2026-12-03T11:15:00Z",
+    "metadata": {
+      "status": "closed",
+      "priority": "low",
+      "ticket_id": "1003"
+    }
+  }
+]

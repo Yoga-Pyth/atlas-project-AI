@@ -1,4 +1,3 @@
-
 import pytest
 
 from atlas_project_ai.models import Ticket
@@ -6,9 +5,7 @@ from atlas_project_ai.models import Ticket
 
 def test_create_ticket():
     ticket = Ticket(
-        ticket_id="T001",
-        title="Login Issue",
-        description="Unable to login"
+        ticket_id="T001", title="Login Issue", description="Unable to login"
     )
 
     assert ticket.ticket_id == "T001"
@@ -40,19 +37,9 @@ def test_ticket_invalid_title():
 
 def test_ticket_invalid_status():
     with pytest.raises(ValueError):
-        Ticket(
-            "T001",
-            "Login Issue",
-            "Login problem",
-            status="unknown"
-        )
+        Ticket("T001", "Login Issue", "Login problem", status="unknown")
 
 
 def test_ticket_invalid_priority():
     with pytest.raises(ValueError):
-        Ticket(
-            "T001",
-            "Login Issue",
-            "Login problem",
-            priority="urgent"
-        )
+        Ticket("T001", "Login Issue", "Login problem", priority="urgent")

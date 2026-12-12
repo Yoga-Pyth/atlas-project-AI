@@ -1,4 +1,3 @@
-
 import pytest
 
 from atlas_project_ai.exceptions import (
