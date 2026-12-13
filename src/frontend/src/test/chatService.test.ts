@@ -1,31 +1,58 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { summarizeText } from "../services/api";
+import { ApiError } from "../services/api";
 import { sendChatMessage } from "../services/chatService";
 
-vi.mock("../services/api", () => ({
-  summarizeText: vi.fn(),
-}));
-
-const mockedSummarizeText = vi.mocked(summarizeText);
-
 describe("sendChatMessage", () => {
-  beforeEach(() => {
-    mockedSummarizeText.mockReset();
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
-  it("uses the API error detail instead of Axios's generic status message", async () => {
-    mockedSummarizeText.mockRejectedValue({
-      isAxiosError: true,
-      response: {
-        data: {
-          detail: "LLM service is not configured. Set LLM_API_KEY.",
-        },
-      },
+  it("decodes token events incrementally", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      'event: token\ndata: "Hello "\n\nevent: token\ndata: "Atlas"\n\nevent: done\ndata: ""\n\n',
+      { headers: { "Content-Type": "text/event-stream" } },
+    )));
+    const tokens: string[] = [];
+
+    await sendChatMessage("A valid ticket description.", {
+      signal: new AbortController().signal,
+      onToken: (token) => tokens.push(token),
     });
 
-    await expect(sendChatMessage("A valid ticket description.")).rejects.toThrow(
-      "LLM service is not configured. Set LLM_API_KEY.",
-    );
+    expect(tokens).toEqual(["Hello ", "Atlas"]);
+  });
+
+  it("uses API detail for typed 4xx and 5xx failures", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      JSON.stringify({ detail: "LLM service is not configured." }),
+      { status: 503, headers: { "Content-Type": "application/json" } },
+    )));
+
+    await expect(sendChatMessage("A valid ticket description.", {
+      signal: new AbortController().signal,
+      onToken: vi.fn(),
+    })).rejects.toMatchObject({
+      message: "LLM service is not configured.",
+      kind: "server",
+      status: 503,
+    } satisfies Partial<ApiError>);
+  });
+
+  it("reports a dropped stream while retaining already delivered tokens", async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('event: token\ndata: "Partial"\n\n'));
+        controller.close();
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(stream)));
+    const tokens: string[] = [];
+
+    await expect(sendChatMessage("A valid ticket description.", {
+      signal: new AbortController().signal,
+      onToken: (token) => tokens.push(token),
+    })).rejects.toMatchObject({ kind: "network" });
+    expect(tokens).toEqual(["Partial"]);
   });
 });

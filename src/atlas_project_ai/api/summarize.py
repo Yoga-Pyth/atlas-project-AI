@@ -1,6 +1,10 @@
 """API endpoint for Atlas Copilot ticket summarization."""
 
+import asyncio
+import json
+
 from fastapi import APIRouter, HTTPException, Request, status
+from fastapi.responses import StreamingResponse
 
 from atlas_project_ai.llm.schemas import SummarizeRequest
 from atlas_project_ai.llm.service import (
@@ -10,6 +14,46 @@ from atlas_project_ai.llm.service import (
 )
 
 router = APIRouter(tags=["summarization"])
+
+
+@router.post(
+    "/chat/stream",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+    tags=["chat"],
+)
+async def stream_chat(payload: SummarizeRequest, request: Request) -> StreamingResponse:
+    """Stream assistant text as server-sent events."""
+    summarizer = getattr(request.app.state, "summarizer", None)
+    if summarizer is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "LLM service is not configured. Set LLM_API_KEY and restart the API."
+            ),
+        )
+
+    async def events():
+        try:
+            async for token in summarizer.stream_answer(payload.text):
+                yield f"event: token\ndata: {json.dumps(token)}\n\n"
+            yield 'event: done\ndata: ""\n\n'
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            yield (
+                'event: error\ndata: '
+                + json.dumps(
+                    {"detail": "The response stream failed. Retry your message."}
+                )
+                + "\n\n"
+            )
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/summarize")

@@ -67,6 +67,49 @@ def test_summarize_explains_missing_llm_configuration(monkeypatch):
     assert "uv run dev" in response.json()["detail"]
 
 
+def test_chat_stream_emits_tokens_and_completion():
+    class FakeSummarizer:
+        async def stream_answer(self, text):
+            assert text == "A valid ticket description for streaming."
+            yield "A streamed "
+            yield "answer."
+
+    with TestClient(app) as client:
+        app.state.summarizer = FakeSummarizer()
+        response = client.post(
+            "/chat/stream",
+            json={"text": "A valid ticket description for streaming."},
+        )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert 'event: token\ndata: "A streamed "' in response.text
+    assert 'event: token\ndata: "answer."' in response.text
+    assert 'event: done\ndata: ""' in response.text
+
+
+def test_chat_stream_preserves_partial_answer_on_failure():
+    class FailingSummarizer:
+        async def stream_answer(self, text):
+            yield "Partial answer"
+            raise RuntimeError("provider details should not leak")
+
+    with TestClient(app) as client:
+        app.state.summarizer = FailingSummarizer()
+        response = client.post(
+            "/chat/stream",
+            json={"text": "A valid ticket description for streaming."},
+        )
+
+    assert response.status_code == 200
+    assert 'event: token\ndata: "Partial answer"' in response.text
+    assert (
+        'event: error\ndata: {"detail": "The response stream failed.'
+        in response.text
+    )
+    assert "provider details should not leak" not in response.text
+
+
 def test_openapi_schema_is_published():
     with TestClient(app) as client:
         response = client.get("/openapi.json")
@@ -74,3 +117,4 @@ def test_openapi_schema_is_published():
     assert "/health" in response.json()["paths"]
     assert "/ingest" in response.json()["paths"]
     assert "/documents" in response.json()["paths"]
+    assert "/chat/stream" in response.json()["paths"]

@@ -1,7 +1,10 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ReactNode } from "react";
 
 import { useChat } from "../hooks/useChat";
+import { ApiError } from "../services/api";
 import { sendChatMessage } from "../services/chatService";
 
 vi.mock("../services/chatService", () => ({
@@ -10,16 +13,25 @@ vi.mock("../services/chatService", () => ({
 
 const mockedSendChatMessage = vi.mocked(sendChatMessage);
 
+function createWrapper() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+}
+
 describe("useChat", () => {
   beforeEach(() => {
     mockedSendChatMessage.mockReset();
   });
 
   it("adds a user message and assistant reply", async () => {
-    mockedSendChatMessage.mockResolvedValue({
-      content: "The login issue is summarized.",
+    mockedSendChatMessage.mockImplementation(async (_text, { onToken }) => {
+      onToken("The login issue is summarized.");
     });
-    const { result } = renderHook(() => useChat());
+    const { result } = renderHook(() => useChat(), { wrapper: createWrapper() });
 
     await act(async () => {
       await result.current.sendMessage("Login failure after reset");
@@ -34,14 +46,17 @@ describe("useChat", () => {
   });
 
   it("shows optimistic state while sending", async () => {
-    let resolveReply: ((reply: { content: string }) => void) | undefined;
+    let resolveReply: (() => void) | undefined;
     mockedSendChatMessage.mockImplementation(
-      () =>
+      (_text, { onToken }) =>
         new Promise((resolve) => {
-          resolveReply = resolve;
+          resolveReply = () => {
+            onToken("The login issue is summarized.");
+            resolve();
+          };
         }),
     );
-    const { result } = renderHook(() => useChat());
+    const { result } = renderHook(() => useChat(), { wrapper: createWrapper() });
 
     let sendPromise = Promise.resolve();
     act(() => {
@@ -49,33 +64,39 @@ describe("useChat", () => {
     });
 
     expect(result.current.isTyping).toBe(true);
-    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages).toHaveLength(3);
     expect(result.current.messages[1].role).toBe("user");
+    expect(result.current.messages[2].content).toBe("");
 
+    await waitFor(() => expect(resolveReply).toBeDefined());
     await act(async () => {
-      resolveReply?.({ content: "The login issue is summarized." });
+      resolveReply?.();
       await sendPromise;
     });
 
     expect(result.current.isTyping).toBe(false);
     expect(result.current.messages).toHaveLength(3);
+    expect(result.current.messages[2].content).toBe("The login issue is summarized.");
   });
 
   it("rolls back an optimistic message and exposes the failure", async () => {
-    mockedSendChatMessage.mockRejectedValue(new Error("Network unavailable"));
-    const { result } = renderHook(() => useChat());
+    mockedSendChatMessage.mockRejectedValue(
+      new ApiError("Network unavailable", "network"),
+    );
+    const { result } = renderHook(() => useChat(), { wrapper: createWrapper() });
 
     await act(async () => {
       await result.current.sendMessage("Login failure after reset");
     });
 
-    expect(result.current.messages).toHaveLength(1);
-    expect(result.current.error).toBe("Network unavailable");
+    expect(result.current.messages).toHaveLength(2);
+    expect(result.current.messages[1].role).toBe("user");
+    expect(result.current.error).toBe("Network error: Network unavailable");
     expect(result.current.isTyping).toBe(false);
   });
 
   it("ignores empty messages", async () => {
-    const { result } = renderHook(() => useChat());
+    const { result } = renderHook(() => useChat(), { wrapper: createWrapper() });
 
     await act(async () => {
       await result.current.sendMessage("   ");
@@ -86,7 +107,7 @@ describe("useChat", () => {
   });
 
   it("rejects input longer than the API limit", async () => {
-    const { result } = renderHook(() => useChat());
+    const { result } = renderHook(() => useChat(), { wrapper: createWrapper() });
 
     await act(async () => {
       await result.current.sendMessage("a".repeat(20001));
@@ -99,24 +120,27 @@ describe("useChat", () => {
     expect(mockedSendChatMessage).not.toHaveBeenCalled();
   });
 
-  it("ignores a pending reply after clearing the conversation", async () => {
-    let resolveReply: ((reply: { content: string }) => void) | undefined;
+  it("aborts a pending reply when clearing the conversation", async () => {
+    let requestSignal: AbortSignal | undefined;
     mockedSendChatMessage.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          resolveReply = resolve;
+      (_text, { signal }) =>
+        new Promise((_, reject) => {
+          requestSignal = signal;
+          signal.addEventListener("abort", () => {
+            reject(new DOMException("Aborted", "AbortError"));
+          });
         }),
     );
-    const { result } = renderHook(() => useChat());
+    const { result } = renderHook(() => useChat(), { wrapper: createWrapper() });
 
     let sendPromise = Promise.resolve();
     act(() => {
       sendPromise = result.current.sendMessage("Analyze this ticket carefully");
     });
+    await waitFor(() => expect(requestSignal).toBeDefined());
     act(() => result.current.clearMessages());
 
     await act(async () => {
-      resolveReply?.({ content: "This reply should be discarded." });
       await sendPromise;
     });
 

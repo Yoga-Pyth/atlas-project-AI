@@ -5,10 +5,11 @@ import { Button } from "../ui/Button";
 
 interface ChatInputProps {
   onSend: (message: string) => Promise<void>;
+  onStop: () => void;
   isTyping: boolean;
 }
 
-export function ChatInput({ onSend, isTyping }: ChatInputProps) {
+export function ChatInput({ onSend, onStop, isTyping }: ChatInputProps) {
   const [value, setValue] = useState("");
   const trimmedValue = value.trim();
   const validationMessage =
@@ -41,15 +42,18 @@ export function ChatInput({ onSend, isTyping }: ChatInputProps) {
           }
           placeholder="Ask Atlas about a ticket or document..."
           maxLength={20000}
+          disabled={isTyping}
           className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3 py-2 focus:border-blue-500 focus:outline-none"
         />
-        <Button
-          type="submit"
-          loading={isTyping}
-          disabled={isTyping || trimmedValue.length < 10}
-        >
-          Send
-        </Button>
+        {isTyping ? (
+          <Button type="button" variant="danger" onClick={onStop}>
+            Stop
+          </Button>
+        ) : (
+          <Button type="submit" disabled={trimmedValue.length < 10}>
+            Send
+          </Button>
+        )}
       </div>
       {validationMessage && (
         <p
