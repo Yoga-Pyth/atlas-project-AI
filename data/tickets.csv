@@ -1,0 +1,5 @@
+id,title,description,status,priority,created_at
+1001,Login failure,User cannot sign in after password reset,open,high,2026-12-01T09:30:00Z
+1002,Slow dashboard,Dashboard takes more than ten seconds to load,open,medium,2026-12-02T10:00:00Z
+1003,Missing report,Monthly report is not visible in downloads,closed,low,2026-12-03T11:15:00Z
+1004,,This row is intentionally malformed,open,low,2026-12-03T12:00:00Z

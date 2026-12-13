@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from atlas-project-ai!")
+"""Atlas Project AI package."""
