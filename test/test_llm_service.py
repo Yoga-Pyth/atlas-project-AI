@@ -96,6 +96,7 @@ async def test_openai_provider_streams_content_deltas(monkeypatch):
         def stream(self, method, url, *, headers, json):
             assert method == "POST"
             assert url == "https://llm.example.test/v1/chat/completions"
+            assert headers["Authorization"] == "Bearer test-key"
             assert json["stream"] is True
             return ResponseContext()
 
