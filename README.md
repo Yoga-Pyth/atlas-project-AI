@@ -1,17 +1,18 @@
 # Atlas Copilot
 
-Atlas Copilot is a FastAPI and React application for ingesting support
-knowledge and generating structured ticket summaries through an AI chat panel.
+Atlas Copilot is a FastAPI and React application for support knowledge
+ingestion and AI-assisted ticket responses. The Day 8 full-stack flow uses
+generated OpenAPI types, a same-origin development proxy, and server-sent
+events (SSE) to stream chat responses into the UI.
 
 ## Requirements
 
-- Python 3.13 or newer
-- [uv](https://docs.astral.sh/uv/)
+- Python 3.13 or newer and [uv](https://docs.astral.sh/uv/)
 - Node.js 20 or newer and npm
 
 ## Install
 
-From the repository root, install the Python project and frontend dependencies:
+Run these commands from the repository root:
 
 ```powershell
 uv sync
@@ -20,28 +21,25 @@ npm --prefix src/frontend install
 
 ## Run locally
 
-Start the backend from the repository root:
+Start the API in one terminal:
 
 ```powershell
 uv run dev
 ```
 
-The API listens at `http://127.0.0.1:8000`. Interactive API documentation is
-available at `http://127.0.0.1:8000/docs`.
-
-In another terminal, start the frontend from the repository root:
+Start the frontend in a second terminal:
 
 ```powershell
 npm run dev
 ```
 
-Open the URL Vite prints in the terminal. It normally uses
-`http://localhost:5173`; if that port is in use, Vite may choose another
-available port. The backend permits local Vite ports 5170–5179.
+Open the Vite URL, normally `http://localhost:5173`. The API listens at
+`http://127.0.0.1:8000`; its interactive docs are at
+`http://127.0.0.1:8000/docs`.
 
-## Enable AI chat
+## Configure
 
-Add your model provider credentials to the repository-root `.env` file:
+Add model settings to the repository-root `.env` file to enable AI responses:
 
 ```dotenv
 LLM_API_KEY=your-provider-api-key
@@ -49,76 +47,88 @@ LLM_MODEL=gpt-4o-mini
 LLM_BASE_URL=https://api.openai.com/v1
 ```
 
-`LLM_API_KEY` is required for chat summarization. `LLM_MODEL` and
-`LLM_BASE_URL` are optional; the values shown are the defaults. Restart the
-backend after changing `.env`. Do not commit or share API keys.
+`LLM_API_KEY` is required for chat and summarization. The other values are
+optional. Without a key, the API still starts, but chat returns HTTP 503. Keep
+credentials private and restart the API after changing `.env`.
 
-`ATLAS_API_TOKEN` is reserved for authentication to an optional ingestion
-source; it does not configure the AI chat provider.
+In development, Vite proxies `/api` to `http://127.0.0.1:8000`. Set
+`ATLAS_API_PROXY_TARGET` in the frontend environment to use another backend.
+For a direct frontend-to-API connection, set `VITE_API_BASE_URL` and configure
+`ATLAS_CORS_ORIGINS` on the API as a comma-separated list of allowed origins.
 
-The frontend API base URL defaults to `http://localhost:8000`. To override it,
-set `VITE_API_BASE_URL` in the frontend environment and restart Vite.
+Optional ingestion settings are `ATLAS_MARKDOWN_DIR`, `ATLAS_TICKETS_CSV`,
+`ATLAS_API_URL`, and `ATLAS_API_TOKEN`. The API token is only for an optional
+ingestion source; it does not configure the LLM.
 
-If chat reports a network error, confirm `uv run dev` is running and that the
-frontend is using the expected API base URL. If the API responds with HTTP 503,
-confirm `LLM_API_KEY` is set in the repository-root `.env` and restart the
-backend.
+## Day 8 chat flow
 
-## Sample data
+- `POST /chat/stream` sends validated chat input and returns SSE `token`, `done`,
+  and `error` events. The React panel renders tokens as they arrive.
+- Stop, Clear, and navigating away abort the client request. The server
+  propagates cancellation to the provider stream. If a stream fails, received
+  text remains visible and the UI offers a retry.
+- The status line reports time to first token in milliseconds. Client errors,
+  service errors, and network failures have distinct messages; unexpected UI
+  render errors are caught by a recoverable error boundary.
+- TanStack Query caches API health for 30 seconds, retries eligible failures,
+  and refreshes the health query after a chat failure. Chat responses are not
+  cached.
+- The JSON API client is typed from FastAPI's OpenAPI schema. With the API
+  running, regenerate `src/frontend/src/types/api.ts` after contract changes:
 
-The repository includes sample knowledge documents in `data/markdown/`:
+```powershell
+npm run generate:api --prefix src/frontend
+```
 
-- `api_guide.md` — internal API troubleshooting and common checks.
-- `python_basics.md` — Python variables and functions for support engineers.
+Other API routes include `GET /health`, `POST /summarize`, `POST /ingest`, and
+`GET /documents`.
 
-Support tickets are provided by `data/tickets.csv`:
+## Ingestion and data
 
-| ID | Title | Description | Status | Priority |
-| --- | --- | --- | --- | --- |
-| 1001 | Login failure | User cannot sign in after password reset | open | high |
-| 1002 | Slow dashboard | Dashboard takes more than ten seconds to load | open | medium |
-| 1003 | Missing report | Monthly report is not visible in downloads | closed | low |
-| 1004 | *(missing)* | This row is intentionally malformed | open | low |
-
-The CSV row for ticket `1004` is intentionally invalid because it has no title.
-The loader reports and skips invalid rows while continuing to ingest valid
-records. The combined normalized corpus is written to `data/corpus.json` by
-the ingestion CLI. The API can also read records directly from its configured
-sources.
-
-## Ingestion
-
-Run the ingestion pipeline and write its normalized corpus to
-`data/corpus.json`:
+Run the ingestion pipeline with:
 
 ```powershell
 uv run atlas-ingest
 ```
 
-The API also exposes `POST /ingest` and `GET /documents`. Configure input
-locations and an optional API source with `ATLAS_MARKDOWN_DIR`,
-`ATLAS_TICKETS_CSV`, `ATLAS_API_URL`, and `ATLAS_API_TOKEN`.
+Sample Markdown and ticket data are in `data/markdown/` and `data/tickets.csv`.
+The ingestion pipeline validates records and writes the normalized corpus to
+`data/corpus.json`.
 
-## Checks
+## Verify
 
-Run Python tests and lint:
+Run the complete backend tests and lint checks:
 
 ```powershell
-uv run pytest
+uv run pytest -q
 uv run ruff check src test
 ```
 
-Run frontend tests, type-check, and build:
+Run the complete frontend tests and production type-check/build:
 
 ```powershell
-npm test
-npm run build
+npm test --prefix src/frontend
+npm run build --prefix src/frontend
 ```
 
-## Project structure
+Focused streaming checks:
 
-- `src/atlas_project_ai/` — FastAPI application, ingestion pipeline, and LLM
-  integration.
-- `src/frontend/` — React, TypeScript, Vite, chat UI, and frontend tests.
-- `data/` — sample Markdown and CSV inputs, generated corpus, and telemetry.
+```powershell
+uv run pytest test/test_api_endpoints.py -q
+uv run pytest test/test_llm_service.py::test_openai_provider_streams_content_deltas -q
+npm test --prefix src/frontend -- --run src/test/ChatPanel.test.tsx src/test/UI.test.tsx
+```
+
+## Day 8 success criteria
+
+The integration is ready when `/health` responds successfully, the frontend
+uses the generated API types, and a configured LLM response streams into chat
+token by token. Stop should cancel generation; a failed stream should preserve
+partial text and allow retry. The status line should show first-token latency.
+
+## Project layout
+
+- `src/atlas_project_ai/` — FastAPI routes, ingestion, and LLM services.
+- `src/frontend/` — React UI, generated API types, and frontend tests.
+- `data/` — sample Markdown, CSV, corpus, and telemetry data.
 - `test/` — Python test suite.

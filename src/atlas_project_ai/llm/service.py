@@ -1,6 +1,7 @@
 """Reliable LLM summarization service."""
 
 import json
+from collections.abc import AsyncIterator
 from uuid import uuid4
 
 import httpx
@@ -78,6 +79,18 @@ class Summarizer:
         input_cost = prompt_tokens * self.input_rate / 1_000_000
         output_cost = completion_tokens * self.output_rate / 1_000_000
         return input_cost + output_cost
+
+    async def stream_answer(self, text: str) -> AsyncIterator[str]:
+        """Stream a plain-language answer for the interactive chat UI."""
+        async for token in self.provider.stream(
+            system_prompt=(
+                "You are Atlas Copilot, a support and knowledge assistant. "
+                "Answer clearly and concisely using the supplied context."
+            ),
+            user_prompt=text,
+            max_tokens=1000,
+        ):
+            yield token
 
     async def summarize(
         self,

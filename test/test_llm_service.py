@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 from atlas_project_ai.llm.client import ModelReply
+from atlas_project_ai.llm.providers import OpenAICompatibleProvider
 from atlas_project_ai.llm.service import (
     CostLimitExceeded,
     InvalidModelOutput,
@@ -61,6 +62,63 @@ VALID_RESPONSE = json.dumps(
         ),
     }
 )
+
+
+@pytest.mark.asyncio
+async def test_openai_provider_streams_content_deltas(monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        async def aiter_lines(self):
+            yield 'data: {"choices":[{"delta":{"role":"assistant"}}]}'
+            yield 'data: {"choices":[{"delta":{"content":"Hello "}}]}'
+            yield 'data: {"choices":[{"delta":{"content":"Atlas"}}]}'
+            yield "data: [DONE]"
+
+    class ResponseContext:
+        async def __aenter__(self):
+            return FakeResponse()
+
+        async def __aexit__(self, *args):
+            pass
+
+    class FakeClient:
+        def __init__(self, timeout):
+            self.timeout = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        def stream(self, method, url, *, headers, json):
+            assert method == "POST"
+            assert url == "https://llm.example.test/v1/chat/completions"
+            assert json["stream"] is True
+            return ResponseContext()
+
+    monkeypatch.setattr(
+        "atlas_project_ai.llm.providers.httpx.AsyncClient",
+        FakeClient,
+    )
+    provider = OpenAICompatibleProvider(
+        api_key="test-key",
+        model="fake-model",
+        base_url="https://llm.example.test/v1",
+    )
+
+    tokens = [
+        token
+        async for token in provider.stream(
+            system_prompt="system",
+            user_prompt="hello",
+            max_tokens=20,
+        )
+    ]
+
+    assert tokens == ["Hello ", "Atlas"]
 
 
 @pytest.fixture

@@ -1,5 +1,8 @@
 """OpenAI-compatible LLM provider implementation."""
 
+import json
+from collections.abc import AsyncIterator
+
 import httpx
 
 from atlas_project_ai.llm.client import ModelReply
@@ -76,3 +79,48 @@ class OpenAICompatibleProvider:
             completion_tokens=int(usage.get("completion_tokens", 0)),
             model=data.get("model", self.model),
         )
+
+    async def stream(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        max_tokens: int,
+    ) -> AsyncIterator[str]:
+        """Yield text deltas from an OpenAI-compatible streaming response."""
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": 0,
+            "max_tokens": max_tokens,
+            "stream": True,
+        }
+
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            async with client.stream(
+                "POST",
+                f"{self.base_url}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {self.api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            ) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    try:
+                        delta = json.loads(data)["choices"][0]["delta"].get(
+                            "content"
+                        )
+                    except (IndexError, KeyError, TypeError, json.JSONDecodeError):
+                        continue
+                    if isinstance(delta, str) and delta:
+                        yield delta

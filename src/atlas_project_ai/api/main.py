@@ -62,10 +62,17 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
+        origin.strip()
+        for origin in os.getenv(
+            "ATLAS_CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173",
+        ).split(",")
+        if origin.strip()
     ],
-    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1):517[0-9]$",
+    allow_origin_regex=os.getenv(
+        "ATLAS_CORS_ORIGIN_REGEX",
+        r"^https?://(localhost|127\.0\.0\.1):517[0-9]$",
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

@@ -1,9 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { ReactElement } from "react";
 
 import { Badge } from "../components/ui/Badge";
 import { Card } from "../components/ui/Card";
 import { Button } from "../components/ui/Button";
+import { ErrorBoundary } from "../components/ui/ErrorBoundary";
 import { EmptyState } from "../components/ui/EmptyState";
 import { MessageBubble } from "../components/ui/MessageBubble";
 import { Modal } from "../components/ui/Modal";
@@ -69,5 +71,27 @@ describe("Shared UI Components", () => {
   it("renders assistant MessageBubble", () => {
     render(<MessageBubble sender="assistant" message="Hello from Atlas" />);
     expect(screen.getByText("Hello from Atlas")).toBeInTheDocument();
+  });
+
+  it("shows a recoverable fallback when a child throws", () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    function BrokenView(): ReactElement {
+      throw new Error("render failure");
+    }
+
+    try {
+      render(
+        <ErrorBoundary>
+          <BrokenView />
+        </ErrorBoundary>,
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Atlas Copilot couldn't load",
+      );
+      expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });

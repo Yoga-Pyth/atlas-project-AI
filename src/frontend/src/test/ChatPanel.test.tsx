@@ -1,18 +1,35 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 
 import { ChatPanel } from "../components/chat/ChatPanel";
 import { sendChatMessage } from "../services/chatService";
+import { getHealth } from "../services/api";
 
 vi.mock("../services/chatService", () => ({
   sendChatMessage: vi.fn(),
 }));
+vi.mock("../services/api", () => ({
+  getHealth: vi.fn().mockResolvedValue({ status: "ok", service: "atlas-copilot", version: "0.4.0" }),
+}));
 
 const mockedSendChatMessage = vi.mocked(sendChatMessage);
+const mockedGetHealth = vi.mocked(getHealth);
+
+function renderChatPanel() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <ChatPanel />
+    </QueryClientProvider>,
+  );
+}
 
 describe("ChatPanel", () => {
   it("explains invalid input and enables submission when valid", () => {
-    render(<ChatPanel />);
+    renderChatPanel();
     const input = screen.getByRole("textbox", { name: "Chat message" });
     const sendButton = screen.getByRole("button", { name: "Send" });
 
@@ -31,8 +48,10 @@ describe("ChatPanel", () => {
   });
 
   it("sends a message and renders the assistant reply", async () => {
-    mockedSendChatMessage.mockResolvedValue({ content: "Ticket summarized." });
-    render(<ChatPanel />);
+    mockedSendChatMessage.mockImplementation(async (_text, { onToken }) => {
+      onToken("Ticket summarized.");
+    });
+    renderChatPanel();
 
     const input = screen.getByRole("textbox", { name: "Chat message" });
     fireEvent.change(input, { target: { value: "Analyze this ticket carefully" } });
@@ -41,7 +60,34 @@ describe("ChatPanel", () => {
     expect(await screen.findByText("Analyze this ticket carefully")).toBeInTheDocument();
     await waitFor(() => expect(mockedSendChatMessage).toHaveBeenCalledWith(
       "Analyze this ticket carefully",
+      expect.objectContaining({ signal: expect.any(AbortSignal), onToken: expect.any(Function) }),
     ));
     expect(await screen.findByText("Ticket summarized.")).toBeInTheDocument();
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /Response complete · first token \d+ ms/,
+    );
+    expect(mockedGetHealth).toHaveBeenCalled();
+  });
+
+  it("stops an active response and keeps its partial text", async () => {
+    mockedSendChatMessage.mockImplementation((_text, { onToken, signal }) =>
+      new Promise((_, reject) => {
+        onToken("Partial response");
+        signal.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      }),
+    );
+    renderChatPanel();
+    fireEvent.change(screen.getByRole("textbox", { name: "Chat message" }), {
+      target: { value: "Analyze this ticket carefully" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Partial response")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /Generation stopped · first token \d+ ms/,
+    );
+    expect(screen.getByText("Partial response")).toBeInTheDocument();
   });
 });

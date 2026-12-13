@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { sendChatMessage } from "../services/chatService";
+import { ApiError } from "../services/api";
 import type { ChatMessage } from "../types/chat";
 
 function createMessage(
@@ -26,21 +28,34 @@ export function useChat() {
       "Hello! I am Atlas Copilot. How can I help you today?",
     ),
   ]);
-  const [isTyping, setIsTyping] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState("Ready");
   const mountedRef = useRef(true);
   const activeRequestRef = useRef(0);
-  const sendingRef = useRef(false);
+  const controllerRef = useRef<AbortController | null>(null);
+  const lastPromptRef = useRef<string | null>(null);
+  const firstTokenLatencyRef = useRef<number | null>(null);
+  const queryClient = useQueryClient();
+  const { mutateAsync, isPending, reset: resetMutation } = useMutation({
+    mutationFn: ({ text, signal, onToken }: {
+      text: string;
+      signal: AbortSignal;
+      onToken: (token: string) => void;
+    }) => sendChatMessage(text, { signal, onToken }),
+    retry: false,
+  });
+  const isTyping = isPending;
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       activeRequestRef.current += 1;
+      controllerRef.current?.abort();
     };
   }, []);
 
-  const sendMessage = useCallback(async (text: string) => {
+  const startMessage = useCallback(async (text: string, isRetry = false) => {
     const trimmedText = text.trim();
     if (!trimmedText) {
       return;
@@ -49,32 +64,59 @@ export function useChat() {
       setError("Message must be between 10 and 20,000 characters.");
       return;
     }
-    if (sendingRef.current) {
+    if (controllerRef.current) {
       return;
     }
 
-    sendingRef.current = true;
-    const optimisticId = `user-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const assistantId = `assistant-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const requestId = ++activeRequestRef.current;
+    const requestStartedAt = performance.now();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    lastPromptRef.current = trimmedText;
+    firstTokenLatencyRef.current = null;
     setError(null);
+    setStatus("Connecting");
     setMessages((current) => [
       ...current,
-      createMessage("user", trimmedText, optimisticId),
+      ...(isRetry ? [] : [createMessage("user", trimmedText)]),
+      createMessage("assistant", "", assistantId),
     ]);
-    setIsTyping(true);
 
     try {
-      const reply = await sendChatMessage(trimmedText);
+      await mutateAsync({
+        text: trimmedText,
+        signal: controller.signal,
+        onToken: (token) => {
+          if (!mountedRef.current || activeRequestRef.current !== requestId) {
+            return;
+          }
+          if (firstTokenLatencyRef.current === null) {
+            firstTokenLatencyRef.current = Math.round(
+              performance.now() - requestStartedAt,
+            );
+            setStatus(
+              `First token received in ${firstTokenLatencyRef.current} ms`,
+            );
+          }
+          setMessages((current) => current.map((message) =>
+            message.id === assistantId
+              ? { ...message, content: message.content + token }
+              : message,
+          ));
+        },
+      });
       if (
         !mountedRef.current ||
         activeRequestRef.current !== requestId
       ) {
         return;
       }
-      setMessages((current) => [
-        ...current,
-        createMessage("assistant", reply.content),
-      ]);
+      setStatus(
+        firstTokenLatencyRef.current === null
+          ? "Response complete"
+          : `Response complete · first token ${firstTokenLatencyRef.current} ms`,
+      );
     } catch (caughtError) {
       if (
         !mountedRef.current ||
@@ -82,29 +124,65 @@ export function useChat() {
       ) {
         return;
       }
-      setMessages((current) =>
-        current.filter((message) => message.id !== optimisticId),
+      if (controller.signal.aborted) {
+        return;
+      }
+      setMessages((current) => current.filter((message) =>
+        message.id !== assistantId || message.content.length > 0,
+      ));
+      const prefix = caughtError instanceof ApiError
+        ? caughtError.kind === "client"
+          ? "Request error"
+          : caughtError.kind === "server"
+            ? "Service error"
+            : "Network error"
+        : "Request error";
+      setError(`${prefix}: ${caughtError instanceof Error ? caughtError.message : "Unable to get a response."}`);
+      setStatus(
+        firstTokenLatencyRef.current === null
+          ? "Response failed before first token"
+          : `Response failed · first token ${firstTokenLatencyRef.current} ms`,
       );
-      setError(
-        caughtError instanceof Error
-          ? caughtError.message
-          : "Unable to get a response.",
-      );
+      void queryClient.invalidateQueries({ queryKey: ["health"] });
     } finally {
       if (
         mountedRef.current &&
         activeRequestRef.current === requestId
       ) {
-        sendingRef.current = false;
-        setIsTyping(false);
+        controllerRef.current = null;
       }
     }
+  }, [isPending, mutateAsync, queryClient]);
+
+  const sendMessage = useCallback((text: string) => startMessage(text), [startMessage]);
+
+  const stopMessage = useCallback(() => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    setMessages((current) => current.filter((message) =>
+      message.role !== "assistant" || message.content.length > 0,
+    ));
+    setError(null);
+    setStatus(
+      firstTokenLatencyRef.current === null
+        ? "Generation stopped before first token"
+        : `Generation stopped · first token ${firstTokenLatencyRef.current} ms`,
+    );
   }, []);
+
+  const retryMessage = useCallback(() => {
+    if (lastPromptRef.current) {
+      void startMessage(lastPromptRef.current, true);
+    }
+  }, [startMessage]);
 
   const clearMessages = useCallback(() => {
     activeRequestRef.current += 1;
-    sendingRef.current = false;
-    setIsTyping(false);
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+    resetMutation();
+    lastPromptRef.current = null;
+    firstTokenLatencyRef.current = null;
     setMessages([
       createMessage(
         "assistant",
@@ -112,13 +190,17 @@ export function useChat() {
       ),
     ]);
     setError(null);
-  }, []);
+    setStatus("Ready");
+  }, [resetMutation]);
 
   return {
     messages,
     isTyping,
     error,
+    status,
     sendMessage,
+    stopMessage,
+    retryMessage,
     clearMessages,
   };
 }

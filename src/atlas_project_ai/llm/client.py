@@ -1,5 +1,6 @@
 """Provider-neutral LLM client interface."""
 
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -25,4 +26,14 @@ class LLMProvider(Protocol):
         max_tokens: int,
     ) -> ModelReply:
         """Generate a response using the configured LLM provider."""
+        ...
+
+    def stream(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        max_tokens: int,
+    ) -> AsyncIterator[str]:
+        """Yield response text incrementally from the configured provider."""
         ...
