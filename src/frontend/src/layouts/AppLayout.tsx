@@ -7,47 +7,33 @@ interface AppLayoutProps {
 
 export function AppLayout({ children }: AppLayoutProps) {
   return (
-    <div className="flex min-h-screen bg-gray-50">
-      {/* Sidebar */}
-      <aside className="hidden w-64 flex-col bg-slate-900 p-6 text-white md:flex">
-        <h1 className="mb-10 text-2xl font-bold">
-          Atlas Copilot
-        </h1>
+    <div className="atlas-layout">
+      <aside className="atlas-sidebar">
+        <div>
+          <p className="atlas-brand-mark">AC</p>
+          <h1 className="atlas-brand">Atlas Copilot</h1>
+        </div>
 
-        <nav className="flex flex-col gap-4">
-          <a href="/" className="rounded-lg bg-slate-700 px-4 py-3">
-            Dashboard
-          </a>
-
-          <a href="#tickets" className="rounded-lg px-4 py-3 hover:bg-slate-700">
-            Tickets
-          </a>
-
-          <a href="#documents" className="rounded-lg px-4 py-3 hover:bg-slate-700">
-            Documents
-          </a>
-
-          <a href="#assistant" className="rounded-lg px-4 py-3 hover:bg-slate-700">
-            AI Assistant
-          </a>
+        <nav className="atlas-navigation" aria-label="Primary navigation">
+          <a href="/" className="atlas-nav-link atlas-nav-link-active">Dashboard</a>
+          <a href="#tickets" className="atlas-nav-link">Tickets</a>
+          <a href="#documents" className="atlas-nav-link">Documents</a>
+          <a href="#assistant" className="atlas-nav-link">AI Assistant</a>
         </nav>
+
+        <p className="atlas-sidebar-status">Workspace online</p>
       </aside>
 
-      {/* Main Content */}
-      <main className="min-w-0 flex-1">
-        <header className="flex items-center justify-between border-b bg-white px-6 py-5">
-          <h2 className="text-xl font-semibold text-gray-800">
-            Atlas Copilot Workspace
-          </h2>
-
-          <span className="text-sm text-gray-500">
-            Day 6 Project
-          </span>
+      <main className="atlas-main">
+        <header className="atlas-header">
+          <div>
+            <p className="atlas-eyebrow">Support operations</p>
+            <h2>Atlas Copilot Workspace</h2>
+          </div>
+          <span className="atlas-header-status">Day 7 Project</span>
         </header>
 
-        <div className="p-6">
-          {children}
-        </div>
+        <div className="atlas-content">{children}</div>
       </main>
     </div>
   );

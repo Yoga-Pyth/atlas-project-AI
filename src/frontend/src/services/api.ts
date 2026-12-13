@@ -19,6 +19,9 @@ export interface SummarizeRequest {
 
 export interface SummarizeResponse {
   summary: string;
+  severity?: string;
+  category?: string;
+  entities?: string[];
 }
 
 export async function summarizeText(
@@ -28,6 +31,5 @@ export async function summarizeText(
     "/summarize",
     { text } satisfies SummarizeRequest
   );
-
   return response.data;
 }

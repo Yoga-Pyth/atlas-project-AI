@@ -1,10 +1,14 @@
 """Pydantic schemas used to validate and normalize source records."""
+
 from datetime import datetime, timezone
 from typing import Any, Literal
+
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
 
 class CorpusRecord(BaseModel):
     """One normalized record, regardless of its original source."""
+
     model_config = ConfigDict(str_strip_whitespace=True)
 
     id: str = Field(min_length=1)

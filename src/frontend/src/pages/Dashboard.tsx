@@ -5,60 +5,11 @@ import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
 import { Card } from "../components/ui/Card";
 import { Modal } from "../components/ui/Modal";
-import { Toast } from "../components/ui/Toast";
 import { EmptyState } from "../components/ui/EmptyState";
-import { MessageBubble } from "../components/ui/MessageBubble";
-
-import { summarizeText } from "../services/api";
-
-interface ToastMessage {
-  message: string;
-  type: "success" | "error" | "info";
-}
+import { ChatPanel } from "../components/chat/ChatPanel";
 
 export default function Dashboard() {
   const [isModalOpen, setIsModalOpen] = useState(false);
-
-  const [toast, setToast] = useState<ToastMessage | null>(null);
-
-  const [text, setText] = useState("");
-
-  const [summary, setSummary] = useState("");
-
-  const [loading, setLoading] = useState(false);
-
-  const handleSummarize = async () => {
-    if (!text.trim()) {
-      setToast({
-        message: "Please enter text to summarize.",
-        type: "error",
-      });
-      return;
-    }
-
-    try {
-      setLoading(true);
-
-      const result = await summarizeText(text);
-
-      setSummary(result.summary);
-
-      setToast({
-        message: "Summary generated successfully!",
-        type: "success",
-      });
-    } catch (error) {
-      setToast({
-        message:
-          error instanceof Error
-            ? error.message
-            : "Unable to generate summary.",
-        type: "error",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
 
   return (
     <div className="space-y-8">
@@ -104,7 +55,7 @@ export default function Dashboard() {
       </section>
 
       {/* Ticket Section */}
-      <section>
+      <section id="tickets">
         <Card title="Recent Activity">
 
           <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -151,62 +102,10 @@ export default function Dashboard() {
       </section>
 
       {/* AI Assistant */}
-      <section id="assistant">
-
-        <Card title="AI Assistant">
-
-          <MessageBubble
-            sender="assistant"
-            message="Hello! I am Atlas Copilot. How can I help you today?"
-            timestamp="Just now"
-          />
-
-          <div className="space-y-3">
-
-            <label
-              htmlFor="summary-input"
-              className="block text-sm font-medium text-gray-700"
-            >
-              Enter text to summarize
-            </label>
-
-            <textarea
-              id="summary-input"
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              placeholder="Enter your document or text here..."
-              rows={4}
-              className="w-full rounded-lg border border-gray-300 p-3 focus:border-blue-500 focus:outline-none"
-            />
-
-            <Button
-              onClick={handleSummarize}
-              loading={loading}
-              disabled={loading}
-            >
-              Generate Summary
-            </Button>
-
-          </div>
-
-          {summary && (
-            <div className="mt-5 rounded-lg bg-blue-50 p-4">
-              <h3 className="mb-2 font-semibold text-blue-900">
-                Generated Summary
-              </h3>
-
-              <p className="whitespace-pre-wrap text-sm text-gray-700">
-                {summary}
-              </p>
-            </div>
-          )}
-
-        </Card>
-
-      </section>
+      <ChatPanel />
 
       {/* Empty State */}
-      <section>
+      <section id="documents">
 
         <Card title="Documents Overview">
 
@@ -243,16 +142,6 @@ export default function Dashboard() {
         </Button>
 
       </Modal>
-
-      {/* Toast */}
-      {toast && (
-        <Toast
-          message={toast.message}
-          type={toast.type}
-          onClose={() => setToast(null)}
-        />
-      )}
-
     </div>
   );
 }

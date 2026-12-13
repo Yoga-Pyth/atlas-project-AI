@@ -1,10 +1,25 @@
 """Atlas Copilot asynchronous HTTP API."""
+
 import os
-from fastapi import FastAPI, HTTPException, Query, status
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from dotenv import load_dotenv
-from atlas_project_ai.api.schemas import DocumentsResponse, HealthResponse, IngestRequest, IngestResponse
+from fastapi import FastAPI, HTTPException, Query, status
+from fastapi.middleware.cors import CORSMiddleware
+
+from atlas_project_ai.api.schemas import (
+    DocumentsResponse,
+    HealthResponse,
+    IngestRequest,
+    IngestResponse,
+)
 from atlas_project_ai.api.service import AtlasService
 from atlas_project_ai.api.summarize import router as summarize_router
+from atlas_project_ai.ingest.pipeline import IngestionResult
+from atlas_project_ai.llm.providers import OpenAICompatibleProvider
+from atlas_project_ai.llm.service import Summarizer
+from atlas_project_ai.llm.telemetry import TelemetryStore
 
 load_dotenv()
 service = AtlasService(
@@ -12,22 +27,70 @@ service = AtlasService(
     max_attempts=int(os.getenv("ATLAS_SERVICE_MAX_ATTEMPTS", "2")),
     retry_delay=float(os.getenv("ATLAS_SERVICE_RETRY_DELAY", "0.5")),
 )
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    api_key = os.getenv("LLM_API_KEY")
+    model = os.getenv("LLM_MODEL", "gpt-4o-mini")
+    if api_key:
+        provider = OpenAICompatibleProvider(
+            api_key=api_key,
+            model=model,
+            base_url=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1"),
+            timeout_seconds=float(os.getenv("LLM_TIMEOUT_SECONDS", "20")),
+        )
+        app.state.summarizer = Summarizer(
+            provider=provider,
+            telemetry=TelemetryStore(
+                os.getenv("LLM_TELEMETRY_DB", "data/llm_telemetry.db")
+            ),
+            model=model,
+        )
+    else:
+        app.state.summarizer = None
+    yield
+
+
 app = FastAPI(
     title="Atlas Copilot API",
     description="Async service for ingesting and browsing the Atlas Copilot corpus.",
     version="0.4.0",
+    lifespan=lifespan,
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1):517[0-9]$",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
 @app.get("/health", response_model=HealthResponse, tags=["system"])
-async def health():
+async def health() -> HealthResponse:
     return HealthResponse(status="ok", service="atlas-copilot", version=app.version)
 
+
 @app.post("/ingest", response_model=IngestResponse, tags=["ingestion"])
-async def ingest(payload: IngestRequest):
-    try:
-        result = await service.ingest()
-    except RuntimeError as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+async def ingest(payload: IngestRequest) -> IngestResponse:
+    if payload.refresh:
+        try:
+            result: IngestionResult = await service.ingest()
+        except RuntimeError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+    else:
+        result = service.last_result
+        if result is None or service.last_ingest_at is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="No previous ingestion is available to reuse.",
+            )
     return IngestResponse(
         success=result.quality.passed,
         records_loaded=len(result.records),
@@ -38,13 +101,22 @@ async def ingest(payload: IngestRequest):
         completed_at=service.last_ingest_at,
     )
 
+
 @app.get("/documents", response_model=DocumentsResponse, tags=["documents"])
 async def documents(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    record_type: str | None = Query(default=None, pattern="^(document|ticket|api_record)$"),
-):
+    record_type: str | None = Query(
+        default=None, pattern="^(document|ticket|api_record)$"
+    ),
+) -> DocumentsResponse:
     total, selected = service.get_documents(limit, offset, record_type)
-    return DocumentsResponse(total=total, limit=limit, offset=offset, documents=selected)
+    return DocumentsResponse(
+        total=total,
+        limit=limit,
+        offset=offset,
+        documents=selected,
+    )
+
 
 app.include_router(summarize_router)

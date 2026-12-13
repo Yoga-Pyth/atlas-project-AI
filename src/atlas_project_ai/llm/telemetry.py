@@ -1,4 +1,3 @@
-
 """SQLite telemetry storage for LLM requests."""
 
 import sqlite3
@@ -26,7 +25,6 @@ class TelemetryStore:
         """Create telemetry table if it does not exist."""
 
         with sqlite3.connect(self.database_path) as connection:
-
             connection.execute(
                 """
                 CREATE TABLE IF NOT EXISTS llm_requests (
@@ -72,7 +70,6 @@ class TelemetryStore:
         """Save one LLM request record."""
 
         with sqlite3.connect(self.database_path) as connection:
-
             connection.execute(
                 """
                 INSERT OR REPLACE INTO llm_requests (

@@ -1,4 +1,3 @@
-
 """API endpoint for Atlas Copilot ticket summarization."""
 
 from fastapi import APIRouter, HTTPException, Request, status
@@ -29,7 +28,10 @@ async def summarize_ticket(
     if summarizer is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="LLM service is not configured",
+            detail=(
+                "LLM service is not configured. Set LLM_API_KEY in the "
+                "repository-root .env file, then restart the API with `uv run dev`."
+            ),
         )
 
     try:

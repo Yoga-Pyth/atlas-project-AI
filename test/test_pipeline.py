@@ -1,5 +1,6 @@
 from atlas_project_ai.ingest.pipeline import IngestionPipeline
 
+
 def test_pipeline_loads_local_sources(tmp_path):
     markdown = tmp_path / "markdown"
     markdown.mkdir()

@@ -1,4 +1,3 @@
-
 """OpenAI-compatible LLM provider implementation."""
 
 import httpx
@@ -49,10 +48,7 @@ class OpenAICompatibleProvider:
             "max_tokens": max_tokens,
         }
 
-        async with httpx.AsyncClient(
-            timeout=self.timeout_seconds
-        ) as client:
-
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
             response = await client.post(
                 f"{self.base_url}/chat/completions",
                 headers={
@@ -76,11 +72,7 @@ class OpenAICompatibleProvider:
 
         return ModelReply(
             content=content,
-            prompt_tokens=int(
-                usage.get("prompt_tokens", 0)
-            ),
-            completion_tokens=int(
-                usage.get("completion_tokens", 0)
-            ),
+            prompt_tokens=int(usage.get("prompt_tokens", 0)),
+            completion_tokens=int(usage.get("completion_tokens", 0)),
             model=data.get("model", self.model),
         )

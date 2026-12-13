@@ -1,11 +1,31 @@
 from fastapi.testclient import TestClient
-from atlas_project_ai.api.main import app
+
+from atlas_project_ai.api.main import app, service
+
 
 def test_health_endpoint():
     with TestClient(app) as client:
         response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+def test_vite_fallback_port_is_allowed_by_cors():
+    with TestClient(app) as client:
+        response = client.options(
+            "/summarize",
+            headers={
+                "Origin": "http://localhost:5175",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            },
+        )
+
+    assert response.status_code == 200
+    assert response.headers["access-control-allow-origin"] == (
+        "http://localhost:5175"
+    )
+
 
 def test_documents_contract_and_pagination():
     with TestClient(app) as client:
@@ -16,10 +36,36 @@ def test_documents_contract_and_pagination():
     assert body["limit"] == 5
     assert isinstance(body["documents"], list)
 
+
 def test_documents_reject_invalid_limit():
     with TestClient(app) as client:
         response = client.get("/documents?limit=500")
     assert response.status_code == 422
+
+
+def test_ingest_without_refresh_requires_previous_result():
+    service.last_result = None
+    service.last_ingest_at = None
+
+    with TestClient(app) as client:
+        response = client.post("/ingest", json={"refresh": False})
+
+    assert response.status_code == 409
+
+
+def test_summarize_explains_missing_llm_configuration(monkeypatch):
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/summarize",
+            json={"text": "A valid ticket description for summarization."},
+        )
+
+    assert response.status_code == 503
+    assert "LLM_API_KEY" in response.json()["detail"]
+    assert "uv run dev" in response.json()["detail"]
+
 
 def test_openapi_schema_is_published():
     with TestClient(app) as client:

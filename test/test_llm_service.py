@@ -1,14 +1,15 @@
-
 """Tests for Atlas Copilot LLM summarization service."""
 
 import json
 
+import httpx
 import pytest
 
 from atlas_project_ai.llm.client import ModelReply
 from atlas_project_ai.llm.service import (
     CostLimitExceeded,
     InvalidModelOutput,
+    SummarizationError,
     Summarizer,
 )
 from atlas_project_ai.llm.telemetry import TelemetryStore
@@ -42,14 +43,21 @@ class FakeProvider:
         )
 
 
+class FailingProvider:
+    def __init__(self, error: Exception):
+        self.error = error
+
+    async def generate(self, *, system_prompt, user_prompt, max_tokens):
+        raise self.error
+
+
 VALID_RESPONSE = json.dumps(
     {
         "severity": "high",
         "category": "billing",
         "entities": ["invoice", "customer"],
         "summary": (
-            "Customer was charged twice for the same invoice "
-            "and requests a refund."
+            "Customer was charged twice for the same invoice and requests a refund."
         ),
     }
 )
@@ -59,9 +67,7 @@ VALID_RESPONSE = json.dumps(
 def telemetry(tmp_path):
     """Create a temporary telemetry database."""
 
-    return TelemetryStore(
-        str(tmp_path / "telemetry.db")
-    )
+    return TelemetryStore(str(tmp_path / "telemetry.db"))
 
 
 @pytest.mark.asyncio
@@ -133,9 +139,7 @@ async def test_repeated_invalid_output_fails(telemetry):
     )
 
     with pytest.raises(InvalidModelOutput):
-        await summarizer.summarize(
-            "Customer reports duplicate billing for an invoice."
-        )
+        await summarizer.summarize("Customer reports duplicate billing for an invoice.")
 
     assert provider.calls == 2
 
@@ -154,9 +158,7 @@ async def test_cost_cap_rejection(telemetry):
     )
 
     with pytest.raises(CostLimitExceeded):
-        await summarizer.summarize(
-            "Customer reports duplicate billing for an invoice."
-        )
+        await summarizer.summarize("Customer reports duplicate billing for an invoice.")
 
     # Provider should not be called.
     assert provider.calls == 0
@@ -184,3 +186,29 @@ async def test_token_and_cost_calculation(telemetry):
     assert result["usage"]["total_tokens"] == 140
 
     assert result["usage"]["cost_usd"] > 0
+
+
+@pytest.mark.asyncio
+async def test_provider_timeout_is_translated(telemetry):
+    request = httpx.Request("POST", "https://llm.example.test/chat/completions")
+    summarizer = Summarizer(
+        provider=FailingProvider(httpx.ReadTimeout("timed out", request=request)),
+        telemetry=telemetry,
+        model="fake-model",
+    )
+
+    with pytest.raises(TimeoutError, match="LLM request timed out"):
+        await summarizer.summarize("Customer reports duplicate billing.")
+
+
+@pytest.mark.asyncio
+async def test_provider_network_error_is_translated(telemetry):
+    request = httpx.Request("POST", "https://llm.example.test/chat/completions")
+    summarizer = Summarizer(
+        provider=FailingProvider(httpx.ConnectError("offline", request=request)),
+        telemetry=telemetry,
+        model="fake-model",
+    )
+
+    with pytest.raises(SummarizationError, match="LLM provider request failed"):
+        await summarizer.summarize("Customer reports duplicate billing.")
