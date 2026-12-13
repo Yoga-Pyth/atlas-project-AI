@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ChatPanel } from "../components/chat/ChatPanel";
 import { sendChatMessage } from "../services/chatService";
@@ -9,12 +9,21 @@ import { getHealth } from "../services/api";
 vi.mock("../services/chatService", () => ({
   sendChatMessage: vi.fn(),
 }));
-vi.mock("../services/api", () => ({
+vi.mock("../auth/AuthProvider", () => ({
+  useAuth: () => ({ token: "test-token" }),
+}));
+vi.mock("../services/api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../services/api")>(),
   getHealth: vi.fn().mockResolvedValue({ status: "ok", service: "atlas-copilot", version: "0.4.0" }),
 }));
 
 const mockedSendChatMessage = vi.mocked(sendChatMessage);
 const mockedGetHealth = vi.mocked(getHealth);
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
 
 function renderChatPanel() {
   const queryClient = new QueryClient({

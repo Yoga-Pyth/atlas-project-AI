@@ -5,9 +5,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 
+from atlas_project_ai.api.auth import require_bearer_token
+from atlas_project_ai.api.auth import router as auth_router
 from atlas_project_ai.api.schemas import (
     DocumentsResponse,
     HealthResponse,
@@ -84,7 +86,12 @@ async def health() -> HealthResponse:
     return HealthResponse(status="ok", service="atlas-copilot", version=app.version)
 
 
-@app.post("/ingest", response_model=IngestResponse, tags=["ingestion"])
+@app.post(
+    "/ingest",
+    response_model=IngestResponse,
+    tags=["ingestion"],
+    dependencies=[Depends(require_bearer_token)],
+)
 async def ingest(payload: IngestRequest) -> IngestResponse:
     if payload.refresh:
         try:
@@ -109,7 +116,12 @@ async def ingest(payload: IngestRequest) -> IngestResponse:
     )
 
 
-@app.get("/documents", response_model=DocumentsResponse, tags=["documents"])
+@app.get(
+    "/documents",
+    response_model=DocumentsResponse,
+    tags=["documents"],
+    dependencies=[Depends(require_bearer_token)],
+)
 async def documents(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -126,4 +138,5 @@ async def documents(
     )
 
 
-app.include_router(summarize_router)
+app.include_router(auth_router)
+app.include_router(summarize_router, dependencies=[Depends(require_bearer_token)])

@@ -15,7 +15,7 @@ export function ChatPanel() {
   });
 
   return (
-    <section id="assistant">
+    <section id="assistant-panel">
       <Card
         title={
           <div className="flex items-center justify-between">

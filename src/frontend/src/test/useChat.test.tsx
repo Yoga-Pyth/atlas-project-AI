@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 
 import { useChat } from "../hooks/useChat";
@@ -9,6 +9,9 @@ import { sendChatMessage } from "../services/chatService";
 
 vi.mock("../services/chatService", () => ({
   sendChatMessage: vi.fn(),
+}));
+vi.mock("../auth/AuthProvider", () => ({
+  useAuth: () => ({ token: "test-token" }),
 }));
 
 const mockedSendChatMessage = vi.mocked(sendChatMessage);
@@ -25,6 +28,11 @@ function createWrapper() {
 describe("useChat", () => {
   beforeEach(() => {
     mockedSendChatMessage.mockReset();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    sessionStorage.clear();
   });
 
   it("adds a user message and assistant reply", async () => {

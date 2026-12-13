@@ -1,6 +1,14 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from atlas_project_ai.api.main import app, service
+
+AUTH_HEADERS = {"Authorization": "Bearer test-atlas-token"}
+
+
+@pytest.fixture(autouse=True)
+def configured_bearer_token(monkeypatch):
+    monkeypatch.setenv("ATLAS_AUTH_TOKEN", "test-atlas-token")
 
 
 def test_health_endpoint():
@@ -28,7 +36,7 @@ def test_vite_fallback_port_is_allowed_by_cors():
 
 
 def test_documents_contract_and_pagination():
-    with TestClient(app) as client:
+    with TestClient(app, headers=AUTH_HEADERS) as client:
         response = client.get("/documents?limit=5&offset=0")
     assert response.status_code == 200
     body = response.json()
@@ -38,7 +46,7 @@ def test_documents_contract_and_pagination():
 
 
 def test_documents_reject_invalid_limit():
-    with TestClient(app) as client:
+    with TestClient(app, headers=AUTH_HEADERS) as client:
         response = client.get("/documents?limit=500")
     assert response.status_code == 422
 
@@ -47,7 +55,7 @@ def test_ingest_without_refresh_requires_previous_result():
     service.last_result = None
     service.last_ingest_at = None
 
-    with TestClient(app) as client:
+    with TestClient(app, headers=AUTH_HEADERS) as client:
         response = client.post("/ingest", json={"refresh": False})
 
     assert response.status_code == 409
@@ -56,7 +64,7 @@ def test_ingest_without_refresh_requires_previous_result():
 def test_summarize_explains_missing_llm_configuration(monkeypatch):
     monkeypatch.delenv("LLM_API_KEY", raising=False)
 
-    with TestClient(app) as client:
+    with TestClient(app, headers=AUTH_HEADERS) as client:
         response = client.post(
             "/summarize",
             json={"text": "A valid ticket description for summarization."},
@@ -74,7 +82,7 @@ def test_chat_stream_emits_tokens_and_completion():
             yield "A streamed "
             yield "answer."
 
-    with TestClient(app) as client:
+    with TestClient(app, headers=AUTH_HEADERS) as client:
         app.state.summarizer = FakeSummarizer()
         response = client.post(
             "/chat/stream",
@@ -94,7 +102,7 @@ def test_chat_stream_preserves_partial_answer_on_failure():
             yield "Partial answer"
             raise RuntimeError("provider details should not leak")
 
-    with TestClient(app) as client:
+    with TestClient(app, headers=AUTH_HEADERS) as client:
         app.state.summarizer = FailingSummarizer()
         response = client.post(
             "/chat/stream",
@@ -114,7 +122,46 @@ def test_openapi_schema_is_published():
     with TestClient(app) as client:
         response = client.get("/openapi.json")
     assert response.status_code == 200
-    assert "/health" in response.json()["paths"]
-    assert "/ingest" in response.json()["paths"]
-    assert "/documents" in response.json()["paths"]
-    assert "/chat/stream" in response.json()["paths"]
+    schema = response.json()
+    assert "/health" in schema["paths"]
+    assert "/ingest" in schema["paths"]
+    assert "/documents" in schema["paths"]
+    assert "/auth/validate" in schema["paths"]
+    assert "/chat/stream" in schema["paths"]
+    assert schema["components"]["securitySchemes"]["HTTPBearer"] == {
+        "type": "http",
+        "scheme": "bearer",
+    }
+
+
+def test_auth_validation_accepts_configured_bearer_token():
+    with TestClient(app, headers=AUTH_HEADERS) as client:
+        response = client.post("/auth/validate")
+
+    assert response.status_code == 200
+    assert response.json() == {"authenticated": True}
+
+
+def test_protected_routes_reject_missing_bearer_token():
+    with TestClient(app) as client:
+        response = client.get("/documents")
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+
+
+def test_auth_validation_rejects_invalid_bearer_token():
+    with TestClient(app, headers={"Authorization": "Bearer invalid"}) as client:
+        response = client.post("/auth/validate")
+
+    assert response.status_code == 401
+
+
+def test_auth_validation_requires_server_configuration(monkeypatch):
+    monkeypatch.delenv("ATLAS_AUTH_TOKEN")
+
+    with TestClient(app) as client:
+        response = client.post("/auth/validate")
+
+    assert response.status_code == 503
+    assert "not configured" in response.json()["detail"]

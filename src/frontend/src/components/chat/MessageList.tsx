@@ -13,6 +13,8 @@ export function MessageList({ messages, isTyping }: MessageListProps) {
       className="max-h-[420px] min-h-[220px] overflow-y-auto rounded-lg bg-white p-4"
       role="log"
       aria-live="polite"
+      aria-atomic="false"
+      aria-relevant="additions text"
     >
       {messages.map((message) => (
         <MessageBubble
@@ -26,4 +28,3 @@ export function MessageList({ messages, isTyping }: MessageListProps) {
     </div>
   );
 }
-

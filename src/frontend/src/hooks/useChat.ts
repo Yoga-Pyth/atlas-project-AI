@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { sendChatMessage } from "../services/chatService";
 import { ApiError } from "../services/api";
 import type { ChatMessage } from "../types/chat";
+import { useAuth } from "../auth/AuthProvider";
 
 function createMessage(
   role: ChatMessage["role"],
@@ -36,12 +37,14 @@ export function useChat() {
   const lastPromptRef = useRef<string | null>(null);
   const firstTokenLatencyRef = useRef<number | null>(null);
   const queryClient = useQueryClient();
+  const { token } = useAuth();
   const { mutateAsync, isPending, reset: resetMutation } = useMutation({
-    mutationFn: ({ text, signal, onToken }: {
+    mutationFn: ({ text, signal, token, onToken }: {
       text: string;
       signal: AbortSignal;
+      token: string;
       onToken: (token: string) => void;
-    }) => sendChatMessage(text, { signal, onToken }),
+    }) => sendChatMessage(text, { signal, token, onToken }),
     retry: false,
   });
   const isTyping = isPending;
@@ -67,6 +70,10 @@ export function useChat() {
     if (controllerRef.current) {
       return;
     }
+    if (!token) {
+      setError("Sign in to send a message.");
+      return;
+    }
 
     const assistantId = `assistant-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     const requestId = ++activeRequestRef.current;
@@ -87,6 +94,7 @@ export function useChat() {
       await mutateAsync({
         text: trimmedText,
         signal: controller.signal,
+        token,
         onToken: (token) => {
           if (!mountedRef.current || activeRequestRef.current !== requestId) {
             return;
@@ -152,7 +160,7 @@ export function useChat() {
         controllerRef.current = null;
       }
     }
-  }, [isPending, mutateAsync, queryClient]);
+  }, [isPending, mutateAsync, queryClient, token]);
 
   const sendMessage = useCallback((text: string) => startMessage(text), [startMessage]);
 

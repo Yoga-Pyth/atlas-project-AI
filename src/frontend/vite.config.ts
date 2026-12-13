@@ -31,6 +31,26 @@ export default defineConfig(({ mode }) => {
       environment: "jsdom",
       setupFiles: "./src/test/setup.ts",
       css: true,
+      coverage: {
+        provider: "v8",
+        reporter: ["text", "html"],
+        include: [
+          "src/App.tsx",
+          "src/auth/**/*.tsx",
+          "src/components/chat/**/*.tsx",
+          "src/hooks/useChat.ts",
+          "src/layouts/AppLayout.tsx",
+          "src/pages/LoginPage.tsx",
+          "src/services/authService.ts",
+          "src/services/chatService.ts",
+        ],
+        thresholds: {
+          lines: 80,
+          functions: 80,
+          branches: 70,
+          statements: 80,
+        },
+      },
     },
   };
 });
