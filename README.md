@@ -34,6 +34,22 @@ Keep that terminal open, then visit:
 
 The API provides `POST /ingest` to load the corpus and `GET /documents` to browse records. Use `/docs` to see request fields and try these endpoints. Stop the server with `Ctrl+C`.
 
+## Docker
+
+Make sure Docker Desktop is running and its Linux engine is ready. You can check the daemon connection with:
+
+```powershell
+docker info
+```
+
+From the repository root, build the image with:
+
+```powershell
+docker build -t atlas-copilot:day4 .
+```
+
+This build command requires a `Dockerfile` in the repository root. Add one before building; there is not currently a `Dockerfile` in this repository.
+
 ## Optional Configuration
 
 The ingestion command loads settings from environment variables or a `.env` file in the repository root:
