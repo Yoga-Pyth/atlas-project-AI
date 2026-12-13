@@ -5,7 +5,7 @@
     "title": "Internal API Troubleshooting Guide",
     "content": "# Internal API Troubleshooting Guide\n\nAn API allows systems to exchange data through defined endpoints.\n\n## Common checks\n- Confirm the endpoint URL.\n- Check authentication credentials.\n- Inspect the HTTP status code.\n- Retry temporary server errors with backoff.",
     "source": "data\\markdown\\api_guide.md",
-    "created_at": "2026-12-12T17:04:06Z",
+    "created_at": "2026-12-12T18:04:16Z",
     "metadata": {
       "file_name": "api_guide.md",
       "format": "markdown"
@@ -17,7 +17,7 @@
     "title": "Python Basics for Support Engineers",
     "content": "# Python Basics for Support Engineers\n\nPython is a programming language used to automate tasks and build applications.\n\n## Variables\nVariables store values such as strings, numbers, and booleans.\n\n## Functions\nFunctions group reusable instructions. A function is defined with the `def` keyword.",
     "source": "data\\markdown\\python_basics.md",
-    "created_at": "2026-12-12T17:04:06Z",
+    "created_at": "2026-12-12T18:04:16Z",
     "metadata": {
       "file_name": "python_basics.md",
       "format": "markdown"

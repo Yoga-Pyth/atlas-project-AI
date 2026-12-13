@@ -1,9 +1,7 @@
 """Corpus-level data-quality checks."""
-
 from collections import Counter
 from dataclasses import dataclass
 from atlas_project_ai.ingest.schemas import CorpusRecord
-
 
 @dataclass
 class QualityReport:
@@ -12,7 +10,6 @@ class QualityReport:
     empty_content_ids: list[str]
     source_counts: dict[str, int]
     passed: bool
-
 
 def check_quality(records: list[CorpusRecord]) -> QualityReport:
     counts = Counter(record.id for record in records)
@@ -26,7 +23,6 @@ def check_quality(records: list[CorpusRecord]) -> QualityReport:
         source_counts=source_counts,
         passed=not duplicates and not empty,
     )
-
 
 def deduplicate(records: list[CorpusRecord]) -> list[CorpusRecord]:
     """Keep the first occurrence of each normalized ID."""

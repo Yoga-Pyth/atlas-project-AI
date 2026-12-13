@@ -1,6 +1,5 @@
 from atlas_project_ai.ingest.csv_loader import load_tickets
 
-
 def test_load_tickets_and_skip_bad_row(tmp_path):
     path = tmp_path / "tickets.csv"
     path.write_text(
@@ -13,7 +12,6 @@ def test_load_tickets_and_skip_bad_row(tmp_path):
     assert len(records) == 1
     assert records[0].id == "ticket:1"
     assert len(errors) == 1
-
 
 def test_missing_required_columns(tmp_path):
     path = tmp_path / "bad.csv"

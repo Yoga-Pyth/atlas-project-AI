@@ -1,11 +1,9 @@
 """Command-line entry point for running the ingestion pipeline."""
-
 import json
 import os
 from pathlib import Path
 from dotenv import load_dotenv
 from atlas_project_ai.ingest.pipeline import IngestionPipeline
-
 
 def main() -> None:
     load_dotenv()
@@ -21,9 +19,7 @@ def main() -> None:
     output = Path(os.getenv("ATLAS_OUTPUT_FILE", "data/corpus.json"))
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(
-        json.dumps(
-            [record.model_dump(mode="json") for record in result.records], indent=2
-        ),
+        json.dumps([record.model_dump(mode="json") for record in result.records], indent=2),
         encoding="utf-8",
     )
     print(f"Records loaded: {len(result.records)}")
@@ -33,7 +29,6 @@ def main() -> None:
     for error in result.errors:
         print(f"- {error}")
     print(f"Corpus saved to: {output}")
-
 
 if __name__ == "__main__":
     main()
