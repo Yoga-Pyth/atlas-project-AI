@@ -17,10 +17,19 @@ describe("sendChatMessage", () => {
 
     await sendChatMessage("A valid ticket description.", {
       signal: new AbortController().signal,
+      token: "test-token",
       onToken: (token) => tokens.push(token),
     });
 
     expect(tokens).toEqual(["Hello ", "Atlas"]);
+    expect(vi.mocked(fetch)).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: "Bearer test-token",
+        }),
+      }),
+    );
   });
 
   it("uses API detail for typed 4xx and 5xx failures", async () => {
@@ -31,6 +40,7 @@ describe("sendChatMessage", () => {
 
     await expect(sendChatMessage("A valid ticket description.", {
       signal: new AbortController().signal,
+      token: "test-token",
       onToken: vi.fn(),
     })).rejects.toMatchObject({
       message: "LLM service is not configured.",
@@ -51,6 +61,7 @@ describe("sendChatMessage", () => {
 
     await expect(sendChatMessage("A valid ticket description.", {
       signal: new AbortController().signal,
+      token: "test-token",
       onToken: (token) => tokens.push(token),
     })).rejects.toMatchObject({ kind: "network" });
     expect(tokens).toEqual(["Partial"]);

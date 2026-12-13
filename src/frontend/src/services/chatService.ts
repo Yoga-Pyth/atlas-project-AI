@@ -6,18 +6,23 @@ type ChatRequest =
 
 interface StreamCallbacks {
   signal: AbortSignal;
+  token: string;
   onToken: (token: string) => void;
 }
 
 export async function sendChatMessage(
   text: string,
-  { signal, onToken }: StreamCallbacks,
+  { signal, token, onToken }: StreamCallbacks,
 ): Promise<void> {
   let response: Response;
   try {
     response = await fetch(`${API_BASE_URL}/chat/stream`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
       body: JSON.stringify({ text } satisfies ChatRequest),
       signal,
     });
