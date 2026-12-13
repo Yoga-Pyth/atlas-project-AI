@@ -3,6 +3,7 @@
 import json
 from uuid import uuid4
 
+import httpx
 from pydantic import ValidationError
 
 from atlas_project_ai.llm.client import LLMProvider, ModelReply
@@ -102,9 +103,7 @@ class Summarizer:
                 attempts=0,
                 error="Estimated model cost exceeds limit",
             )
-            raise CostLimitExceeded(
-                "Estimated model cost exceeds configured limit"
-            )
+            raise CostLimitExceeded("Estimated model cost exceeds configured limit")
 
         prompt = f"Analyze this support ticket:\n\n{text}"
         total_prompt_tokens = 0
@@ -113,11 +112,42 @@ class Summarizer:
 
         for attempts in range(1, self.max_attempts + 1):
             try:
-                reply: ModelReply = await self.provider.generate(
-                    system_prompt=SYSTEM_PROMPT,
-                    user_prompt=prompt,
-                    max_tokens=self.max_output_tokens,
-                )
+                try:
+                    reply: ModelReply = await self.provider.generate(
+                        system_prompt=SYSTEM_PROMPT,
+                        user_prompt=prompt,
+                        max_tokens=self.max_output_tokens,
+                    )
+                except httpx.TimeoutException as exc:
+                    self.telemetry.record(
+                        request_id=request_id,
+                        ticket_id=ticket_id,
+                        model=self.model,
+                        prompt_tokens=total_prompt_tokens,
+                        completion_tokens=total_completion_tokens,
+                        cost_usd=self.calculate_cost(
+                            total_prompt_tokens, total_completion_tokens
+                        ),
+                        status="timeout",
+                        attempts=attempts,
+                        error="LLM request timed out",
+                    )
+                    raise TimeoutError("LLM request timed out") from exc
+                except httpx.HTTPError as exc:
+                    self.telemetry.record(
+                        request_id=request_id,
+                        ticket_id=ticket_id,
+                        model=self.model,
+                        prompt_tokens=total_prompt_tokens,
+                        completion_tokens=total_completion_tokens,
+                        cost_usd=self.calculate_cost(
+                            total_prompt_tokens, total_completion_tokens
+                        ),
+                        status="provider_error",
+                        attempts=attempts,
+                        error="LLM provider request failed",
+                    )
+                    raise SummarizationError("LLM provider request failed") from exc
                 total_prompt_tokens += reply.prompt_tokens
                 total_completion_tokens += reply.completion_tokens
                 cost = self.calculate_cost(
@@ -147,9 +177,7 @@ class Summarizer:
                     "usage": {
                         "prompt_tokens": total_prompt_tokens,
                         "completion_tokens": total_completion_tokens,
-                        "total_tokens": (
-                            total_prompt_tokens + total_completion_tokens
-                        ),
+                        "total_tokens": (total_prompt_tokens + total_completion_tokens),
                         "cost_usd": round(cost, 8),
                         "attempts": attempts,
                     },
@@ -192,6 +220,4 @@ class Summarizer:
             attempts=self.max_attempts,
             error=last_error[:500],
         )
-        raise InvalidModelOutput(
-            "Model returned invalid output after retry"
-        )
+        raise InvalidModelOutput("Model returned invalid output after retry")

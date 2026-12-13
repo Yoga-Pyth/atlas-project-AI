@@ -1,12 +1,20 @@
 """Validated HTTP request and response contracts."""
+
 from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, Field
+
 from atlas_project_ai.ingest.schemas import CorpusRecord
+
 
 class IngestRequest(BaseModel):
     """Request to run the configured ingestion sources."""
+
     model_config = ConfigDict(str_strip_whitespace=True)
-    refresh: bool = Field(default=True, description="Run ingestion and replace the in-memory corpus.")
+    refresh: bool = Field(
+        default=True, description="Run ingestion and replace the in-memory corpus."
+    )
+
 
 class IngestResponse(BaseModel):
     success: bool
@@ -17,10 +25,12 @@ class IngestResponse(BaseModel):
     errors: list[str] = Field(default_factory=list)
     completed_at: datetime
 
+
 class HealthResponse(BaseModel):
     status: str
     service: str
     version: str
+
 
 class DocumentsResponse(BaseModel):
     total: int

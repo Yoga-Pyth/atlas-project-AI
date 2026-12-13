@@ -30,7 +30,7 @@ export function AppLayout({ children }: AppLayoutProps) {
             <p className="atlas-eyebrow">Support operations</p>
             <h2>Atlas Copilot Workspace</h2>
           </div>
-          <span className="atlas-header-status">Day 6 Project</span>
+          <span className="atlas-header-status">Day 7 Project</span>
         </header>
 
         <div className="atlas-content">{children}</div>

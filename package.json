@@ -1,0 +1,9 @@
+{
+  "name": "atlas-project-ai",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix src/frontend run dev",
+    "build": "npm --prefix src/frontend run build",
+    "test": "npm --prefix src/frontend run test"
+  }
+}

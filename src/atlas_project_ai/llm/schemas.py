@@ -1,4 +1,3 @@
-
 """Pydantic schemas for Atlas Copilot LLM responses."""
 
 from enum import Enum

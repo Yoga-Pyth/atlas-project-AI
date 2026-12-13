@@ -1,4 +1,3 @@
-
 """Tests for Atlas Copilot LLM schemas."""
 
 import pytest

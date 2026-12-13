@@ -16,6 +16,7 @@ dependencies = [
 
 [project.scripts]
 atlas = "atlas_project_ai.cli:main"
+dev = "atlas_project_ai.dev:main"
 atlas-ingest = "atlas_project_ai.ingest.cli:main"
 
 [build-system]

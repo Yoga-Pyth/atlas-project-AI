@@ -1,17 +1,21 @@
 """Orchestrate all ingestion sources into one clean corpus."""
+
 from dataclasses import dataclass
 from pathlib import Path
+
 from atlas_project_ai.ingest.api_loader import load_api_records
 from atlas_project_ai.ingest.csv_loader import load_tickets
 from atlas_project_ai.ingest.markdown_loader import load_markdown
 from atlas_project_ai.ingest.quality import QualityReport, check_quality, deduplicate
 from atlas_project_ai.ingest.schemas import CorpusRecord
 
+
 @dataclass
 class IngestionResult:
     records: list[CorpusRecord]
     errors: list[str]
     quality: QualityReport
+
 
 class IngestionPipeline:
     def __init__(
@@ -41,10 +45,14 @@ class IngestionPipeline:
         errors.extend(csv_errors)
         if self.api_url:
             api_records, api_errors = load_api_records(
-                self.api_url, token=self.api_token,
-                timeout=self.timeout, max_retries=self.max_retries,
+                self.api_url,
+                token=self.api_token,
+                timeout=self.timeout,
+                max_retries=self.max_retries,
             )
             records.extend(api_records)
             errors.extend(api_errors)
         records = deduplicate(records)
-        return IngestionResult(records=records, errors=errors, quality=check_quality(records))
+        return IngestionResult(
+            records=records, errors=errors, quality=check_quality(records)
+        )
