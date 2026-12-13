@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { Badge } from "../components/ui/Badge";
 import { Card } from "../components/ui/Card";
+import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/EmptyState";
 import { MessageBubble } from "../components/ui/MessageBubble";
 import { Modal } from "../components/ui/Modal";
@@ -10,6 +11,14 @@ import { Skeleton } from "../components/ui/Skeleton";
 import { Toast } from "../components/ui/Toast";
 
 describe("Shared UI Components", () => {
+  it("renders Button and handles clicks", () => {
+    const onClick = vi.fn();
+    render(<Button onClick={onClick}>Continue</Button>);
+
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(onClick).toHaveBeenCalledTimes(1);
+  });
+
   it("renders Badge text", () => {
     render(<Badge variant="success">Completed</Badge>);
     expect(screen.getByText("Completed")).toBeInTheDocument();
