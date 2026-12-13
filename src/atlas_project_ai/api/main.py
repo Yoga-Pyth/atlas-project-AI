@@ -4,6 +4,7 @@ from fastapi import FastAPI, HTTPException, Query, status
 from dotenv import load_dotenv
 from atlas_project_ai.api.schemas import DocumentsResponse, HealthResponse, IngestRequest, IngestResponse
 from atlas_project_ai.api.service import AtlasService
+from atlas_project_ai.api.summarize import router as summarize_router
 
 load_dotenv()
 service = AtlasService(
@@ -45,3 +46,5 @@ async def documents(
 ):
     total, selected = service.get_documents(limit, offset, record_type)
     return DocumentsResponse(total=total, limit=limit, offset=offset, documents=selected)
+
+app.include_router(summarize_router)
