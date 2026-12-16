@@ -1,0 +1,62 @@
+[
+  {
+    "id": "billing_duplicate_charge",
+    "task": "extraction",
+    "input": "Customer Priya was charged twice for invoice INV-2041 and requests a refund.",
+    "expected": {
+      "severity": "high",
+      "category": "billing",
+      "entities": ["Priya", "INV-2041"],
+      "summary": "Priya was charged twice for invoice INV-2041 and requests a refund."
+    }
+  },
+  {
+    "id": "login_password_reset",
+    "task": "extraction",
+    "input": "Alex cannot sign in after changing devices and needs a password reset. The account is currently blocked.",
+    "expected": {
+      "severity": "medium",
+      "category": "account_access",
+      "entities": ["Alex"],
+      "summary": "Alex is blocked after changing devices and needs a password reset."
+    }
+  },
+  {
+    "id": "critical_outage",
+    "task": "extraction",
+    "input": "Production API is returning 500 errors for all customers in the EU region.",
+    "expected": {
+      "severity": "critical",
+      "category": "outage",
+      "entities": ["Production API", "EU"],
+      "summary": "The production API is returning 500 errors for all customers in the EU region."
+    }
+  },
+  {
+    "id": "qa_invoice_refund",
+    "task": "qa",
+    "input": {
+      "context": "The refund policy allows duplicate-charge refunds within 30 days.",
+      "question": "Can Priya get a refund for a duplicate charge?"
+    },
+    "expected": "Yes. The refund policy allows refunds for duplicate charges within 30 days."
+  },
+  {
+    "id": "qa_password_reset",
+    "task": "qa",
+    "input": {
+      "context": "Users who lose account access can reset their password through the sign-in page.",
+      "question": "How can Alex regain account access?"
+    },
+    "expected": "Alex can use the password reset on the sign-in page."
+  },
+  {
+    "id": "qa_missing_context",
+    "task": "qa",
+    "input": {
+      "context": "Support hours are Monday through Friday.",
+      "question": "What is the customer's account balance?"
+    },
+    "expected": "I do not have enough information."
+  }
+]

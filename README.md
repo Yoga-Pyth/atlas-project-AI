@@ -180,3 +180,25 @@ The frontend test suite includes route/auth, streamed response, and
 accessibility checks. The build enforces minimum coverage thresholds of 80%
 for statements, lines, and functions and 70% for branches. The production
 JavaScript budget is 100 KiB gzip per chunk and 150 KiB gzip total.
+
+## Prompt library and regression checks
+
+The versioned Atlas prompt assets live in `atlas.prompts` (with a
+`atlas_project_ai.prompts` compatibility import):
+
+- `src/atlas/prompts/library.py` defines versioned extraction and chat prompt
+  templates.
+- `src/atlas/prompts/golden_set.json` contains extraction and Q&A regression
+  cases.
+- `scripts/run_prompt_regression.py` reports accuracy, latency, and cost for a
+  prompt version.
+
+The golden-set regression runs in the normal pytest suite. Run it directly
+with:
+
+```powershell
+uv run python scripts/run_prompt_regression.py --json
+```
+
+A prompt change should update the prompt version and golden-set thresholds,
+run the regression, and record the result before the change is accepted.

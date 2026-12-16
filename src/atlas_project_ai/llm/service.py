@@ -7,26 +7,12 @@ from uuid import uuid4
 import httpx
 from pydantic import ValidationError
 
+from atlas.prompts import CHAT_QA_PROMPT, EXTRACTION_PROMPT
 from atlas_project_ai.llm.client import LLMProvider, ModelReply
 from atlas_project_ai.llm.schemas import SummaryResult
 from atlas_project_ai.llm.telemetry import TelemetryStore
 
-SYSTEM_PROMPT = """
-You are Atlas Copilot, a support ticket analyst.
-
-Analyze the given support ticket.
-
-Return ONLY valid JSON with these fields:
-
-{
-    "severity": "low | medium | high | critical",
-    "category": "ticket category",
-    "entities": ["entity1", "entity2"],
-    "summary": "Short ticket summary"
-}
-
-Do not return markdown or explanations.
-"""
+SYSTEM_PROMPT = EXTRACTION_PROMPT.system
 
 
 class SummarizationError(Exception):
@@ -82,12 +68,13 @@ class Summarizer:
 
     async def stream_answer(self, text: str) -> AsyncIterator[str]:
         """Stream a plain-language answer for the interactive chat UI."""
+        system_prompt, user_prompt = CHAT_QA_PROMPT.render(
+            context="No external document context is attached.",
+            question=text,
+        )
         async for token in self.provider.stream(
-            system_prompt=(
-                "You are Atlas Copilot, a support and knowledge assistant. "
-                "Answer clearly and concisely using the supplied context."
-            ),
-            user_prompt=text,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
             max_tokens=1000,
         ):
             yield token
@@ -118,7 +105,7 @@ class Summarizer:
             )
             raise CostLimitExceeded("Estimated model cost exceeds configured limit")
 
-        prompt = f"Analyze this support ticket:\n\n{text}"
+        _, prompt = EXTRACTION_PROMPT.render(ticket=text)
         total_prompt_tokens = 0
         total_completion_tokens = 0
         last_error = "Invalid model response"
