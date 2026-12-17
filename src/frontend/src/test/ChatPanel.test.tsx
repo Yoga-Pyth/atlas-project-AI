@@ -57,8 +57,17 @@ describe("ChatPanel", () => {
   });
 
   it("sends a message and renders the assistant reply", async () => {
-    mockedSendChatMessage.mockImplementation(async (_text, { onToken }) => {
-      onToken("Ticket summarized.");
+    mockedSendChatMessage.mockImplementation(async (_text, { onToken, onSources }) => {
+      onToken("Ticket summarized [1].");
+      onSources([{
+        number: 1,
+        id: "doc-1",
+        title: "Support Guide",
+        source: "data/markdown/support.md",
+        record_type: "document",
+        chunk_index: 0,
+        url: "https://example.test/support",
+      }]);
     });
     renderChatPanel();
 
@@ -71,7 +80,10 @@ describe("ChatPanel", () => {
       "Analyze this ticket carefully",
       expect.objectContaining({ signal: expect.any(AbortSignal), onToken: expect.any(Function) }),
     ));
-    expect(await screen.findByText("Ticket summarized.")).toBeInTheDocument();
+    expect(await screen.findByText(/Ticket summarized/)).toBeInTheDocument();
+    expect(screen.getByRole("link", {
+      name: "Source 1: Support Guide",
+    })).toHaveAttribute("href", "https://example.test/support");
     expect(await screen.findByRole("status")).toHaveTextContent(
       /Response complete · first token \d+ ms/,
     );

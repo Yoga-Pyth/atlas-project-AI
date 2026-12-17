@@ -9,6 +9,8 @@ services:
       LLM_MODEL: ${LLM_MODEL:-gpt-4o-mini}
       LLM_BASE_URL: ${LLM_BASE_URL:-https://api.openai.com/v1}
       LLM_TELEMETRY_DB: /app/data/llm_telemetry.db
+      ATLAS_CHROMA_PATH: ${ATLAS_CHROMA_PATH:-/app/data/chroma}
+      ATLAS_CHROMA_COLLECTION: ${ATLAS_CHROMA_COLLECTION:-atlas_corpus}
     volumes:
       - atlas-data:/app/data
     healthcheck:

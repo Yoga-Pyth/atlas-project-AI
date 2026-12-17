@@ -8,20 +8,38 @@ describe("sendChatMessage", () => {
     vi.unstubAllGlobals();
   });
 
-  it("decodes token events incrementally", async () => {
+  it("returns a grounded answer and its sources", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
-      'event: token\ndata: "Hello "\n\nevent: token\ndata: "Atlas"\n\nevent: done\ndata: ""\n\n',
-      { headers: { "Content-Type": "text/event-stream" } },
+      JSON.stringify({
+        answer: "Remote work is allowed [1].",
+        found: true,
+        sources: [{
+          number: 1,
+          id: "doc-1",
+          title: "Remote Work Policy",
+          source: "data/markdown/policy.md",
+          record_type: "document",
+          chunk_index: 0,
+          url: "https://example.test/policy",
+        }],
+      }),
+      { headers: { "Content-Type": "application/json" } },
     )));
-    const tokens: string[] = [];
+    const answers: string[] = [];
+    const sourceSets: unknown[] = [];
 
     await sendChatMessage("A valid ticket description.", {
       signal: new AbortController().signal,
       token: "test-token",
-      onToken: (token) => tokens.push(token),
+      onToken: (answer) => answers.push(answer),
+      onSources: (sources) => sourceSets.push(sources),
     });
 
-    expect(tokens).toEqual(["Hello ", "Atlas"]);
+    expect(answers).toEqual(["Remote work is allowed [1]."]);
+    expect(sourceSets).toHaveLength(1);
+    expect(sourceSets[0]).toEqual([
+      expect.objectContaining({ number: 1, title: "Remote Work Policy" }),
+    ]);
     expect(vi.mocked(fetch)).toHaveBeenCalledWith(
       expect.any(String),
       expect.objectContaining({
@@ -42,6 +60,7 @@ describe("sendChatMessage", () => {
       signal: new AbortController().signal,
       token: "test-token",
       onToken: vi.fn(),
+      onSources: vi.fn(),
     })).rejects.toMatchObject({
       message: "LLM service is not configured.",
       kind: "server",
@@ -49,21 +68,14 @@ describe("sendChatMessage", () => {
     } satisfies Partial<ApiError>);
   });
 
-  it("reports a dropped stream while retaining already delivered tokens", async () => {
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode('event: token\ndata: "Partial"\n\n'));
-        controller.close();
-      },
-    });
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(stream)));
-    const tokens: string[] = [];
+  it("reports an invalid JSON response", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("not-json")));
 
     await expect(sendChatMessage("A valid ticket description.", {
       signal: new AbortController().signal,
       token: "test-token",
-      onToken: (token) => tokens.push(token),
+      onToken: vi.fn(),
+      onSources: vi.fn(),
     })).rejects.toMatchObject({ kind: "network" });
-    expect(tokens).toEqual(["Partial"]);
   });
 });

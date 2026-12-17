@@ -159,6 +159,9 @@ ENV/
 env.bak/
 venv.bak/
 
+# Local vector database
+data/chroma/
+
 # Conda environments
 conda-meta/
 

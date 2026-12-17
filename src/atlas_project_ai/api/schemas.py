@@ -1,6 +1,7 @@
 """Validated HTTP request and response contracts."""
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -37,3 +38,27 @@ class DocumentsResponse(BaseModel):
     limit: int
     offset: int
     documents: list[CorpusRecord]
+
+
+class AskRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    question: str = Field(min_length=10, max_length=20_000)
+    record_type: Literal["document", "ticket", "api_record"] | None = None
+    source: str | None = Field(default=None, max_length=500)
+
+
+class SourceCitation(BaseModel):
+    number: int = Field(ge=1)
+    id: str
+    title: str
+    source: str
+    record_type: Literal["document", "ticket", "api_record"]
+    chunk_index: int = Field(ge=0)
+    url: str | None = None
+
+
+class AskResponse(BaseModel):
+    answer: str
+    found: bool
+    sources: list[SourceCitation] = Field(default_factory=list)

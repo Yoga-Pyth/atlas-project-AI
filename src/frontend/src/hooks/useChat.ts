@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { sendChatMessage } from "../services/chatService";
 import { ApiError } from "../services/api";
-import type { ChatMessage } from "../types/chat";
+import type { ChatMessage, SourceCitation } from "../types/chat";
 import { useAuth } from "../auth/AuthProvider";
 
 function createMessage(
@@ -39,12 +39,13 @@ export function useChat() {
   const queryClient = useQueryClient();
   const { token } = useAuth();
   const { mutateAsync, isPending, reset: resetMutation } = useMutation({
-    mutationFn: ({ text, signal, token, onToken }: {
+    mutationFn: ({ text, signal, token, onToken, onSources }: {
       text: string;
       signal: AbortSignal;
       token: string;
       onToken: (token: string) => void;
-    }) => sendChatMessage(text, { signal, token, onToken }),
+      onSources: (sources: SourceCitation[]) => void;
+    }) => sendChatMessage(text, { signal, token, onToken, onSources }),
     retry: false,
   });
   const isTyping = isPending;
@@ -109,7 +110,17 @@ export function useChat() {
           }
           setMessages((current) => current.map((message) =>
             message.id === assistantId
-              ? { ...message, content: message.content + token }
+              ? { ...message, content: token }
+              : message,
+          ));
+        },
+        onSources: (sources) => {
+          if (!mountedRef.current || activeRequestRef.current !== requestId) {
+            return;
+          }
+          setMessages((current) => current.map((message) =>
+            message.id === assistantId
+              ? { ...message, sources }
               : message,
           ));
         },

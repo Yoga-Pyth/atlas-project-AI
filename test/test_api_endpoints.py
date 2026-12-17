@@ -126,6 +126,7 @@ def test_openapi_schema_is_published():
     assert "/health" in schema["paths"]
     assert "/ingest" in schema["paths"]
     assert "/documents" in schema["paths"]
+    assert "/ask" in schema["paths"]
     assert "/auth/validate" in schema["paths"]
     assert "/chat/stream" in schema["paths"]
     assert schema["components"]["securitySchemes"]["HTTPBearer"] == {

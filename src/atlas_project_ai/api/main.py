@@ -1,9 +1,12 @@
 """Atlas Copilot asynchronous HTTP API."""
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +14,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from atlas_project_ai.api.auth import require_bearer_token
 from atlas_project_ai.api.auth import router as auth_router
 from atlas_project_ai.api.schemas import (
+    AskRequest,
+    AskResponse,
     DocumentsResponse,
     HealthResponse,
     IngestRequest,
@@ -22,6 +27,7 @@ from atlas_project_ai.ingest.pipeline import IngestionResult
 from atlas_project_ai.llm.providers import OpenAICompatibleProvider
 from atlas_project_ai.llm.service import Summarizer
 from atlas_project_ai.llm.telemetry import TelemetryStore
+from atlas_project_ai.rag import ChromaCorpusStore, RAGEngine
 
 load_dotenv()
 service = AtlasService(
@@ -35,6 +41,7 @@ service = AtlasService(
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     api_key = os.getenv("LLM_API_KEY")
     model = os.getenv("LLM_MODEL", "gpt-4o-mini")
+    provider = None
     if api_key:
         provider = OpenAICompatibleProvider(
             api_key=api_key,
@@ -51,6 +58,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
     else:
         app.state.summarizer = None
+    app.state.rag_engine = RAGEngine(
+        store=ChromaCorpusStore(
+            Path(os.getenv("ATLAS_CHROMA_PATH", "data/chroma")),
+            collection_name=os.getenv(
+                "ATLAS_CHROMA_COLLECTION",
+                "atlas_corpus",
+            ),
+        ),
+        provider=provider,
+    )
     yield
 
 
@@ -136,6 +153,43 @@ async def documents(
         offset=offset,
         documents=selected,
     )
+
+
+@app.post(
+    "/ask",
+    response_model=AskResponse,
+    tags=["chat"],
+    dependencies=[Depends(require_bearer_token)],
+)
+async def ask(payload: AskRequest) -> AskResponse:
+    rag_engine = getattr(app.state, "rag_engine", None)
+    if rag_engine is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Retrieval service is not available.",
+        )
+
+    if not service.documents:
+        try:
+            await service.ingest()
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
+
+    try:
+        await asyncio.to_thread(rag_engine.index, service.documents)
+        return await rag_engine.ask(
+            payload.question,
+            record_type=payload.record_type,
+            source=payload.source,
+        )
+    except (httpx.HTTPError, KeyError, OSError, RuntimeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="The grounded answer service failed to generate a response.",
+        ) from exc
 
 
 app.include_router(auth_router)

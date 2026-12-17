@@ -55,6 +55,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask */
+        post: operations["ask_ask_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/validate": {
         parameters: {
             query?: never;
@@ -119,6 +136,24 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AskRequest */
+        AskRequest: {
+            /** Question */
+            question: string;
+            /** Record Type */
+            record_type?: ("document" | "ticket" | "api_record") | null;
+            /** Source */
+            source?: string | null;
+        };
+        /** AskResponse */
+        AskResponse: {
+            /** Answer */
+            answer: string;
+            /** Found */
+            found: boolean;
+            /** Sources */
+            sources?: components["schemas"]["SourceCitation"][];
+        };
         /**
          * CorpusRecord
          * @description One normalized record, regardless of its original source.
@@ -205,6 +240,26 @@ export interface components {
              * Format: date-time
              */
             completed_at: string;
+        };
+        /** SourceCitation */
+        SourceCitation: {
+            /** Number */
+            number: number;
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Source */
+            source: string;
+            /**
+             * Record Type
+             * @enum {string}
+             */
+            record_type: "document" | "ticket" | "api_record";
+            /** Chunk Index */
+            chunk_index: number;
+            /** Url */
+            url?: string | null;
         };
         /**
          * SummarizeRequest
@@ -314,6 +369,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DocumentsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ask_ask_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskResponse"];
                 };
             };
             /** @description Validation Error */
