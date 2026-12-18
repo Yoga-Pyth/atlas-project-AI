@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { AuthProvider } from "../auth/AuthProvider";
 import { AppRoutes } from "../App";
+import { API_BASE_URL } from "../services/api";
 
 vi.mock("../services/api", async (importOriginal) => ({
   ...await importOriginal<typeof import("../services/api")>(),
@@ -56,7 +57,7 @@ describe("protected application routes", () => {
 
     expect(await screen.findByRole("heading", { name: "Tickets" })).toBeVisible();
     expect(fetch).toHaveBeenCalledWith(
-      "/api/auth/validate",
+      `${API_BASE_URL}/auth/validate`,
       expect.objectContaining({
         method: "POST",
         headers: { Authorization: "Bearer saved-token" },

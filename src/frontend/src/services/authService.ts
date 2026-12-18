@@ -1,4 +1,5 @@
 import { API_BASE_URL, ApiError, createHttpError } from "./api";
+import.meta.env.VITE_API_BASE_URL
 
 export const AUTH_TOKEN_STORAGE_KEY = "atlas-bearer-token";
 
