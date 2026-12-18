@@ -27,7 +27,7 @@ from atlas_project_ai.ingest.pipeline import IngestionResult
 from atlas_project_ai.llm.providers import OpenAICompatibleProvider
 from atlas_project_ai.llm.service import Summarizer
 from atlas_project_ai.llm.telemetry import TelemetryStore
-from atlas_project_ai.rag import ChromaCorpusStore, RAGEngine
+from atlas_project_ai.rag import ChromaCorpusStore, RAGConfig, RAGEngine
 
 load_dotenv()
 service = AtlasService(
@@ -67,6 +67,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             ),
         ),
         provider=provider,
+        config=RAGConfig(hybrid=True, rerank=True, rewrite=True),
+    )
+    allowed_record_ids = os.getenv("ATLAS_ALLOWED_RECORD_IDS")
+    app.state.allowed_record_ids = (
+        {
+            record_id.strip()
+            for record_id in allowed_record_ids.split(",")
+            if record_id.strip()
+        }
+        if allowed_record_ids
+        else None
     )
     yield
 
@@ -180,6 +191,14 @@ async def ask(payload: AskRequest) -> AskResponse:
 
     try:
         await asyncio.to_thread(rag_engine.index, service.documents)
+        allowed_record_ids = getattr(app.state, "allowed_record_ids", None)
+        if allowed_record_ids is not None:
+            return await rag_engine.ask(
+                payload.question,
+                record_type=payload.record_type,
+                source=payload.source,
+                allowed_record_ids=allowed_record_ids,
+            )
         return await rag_engine.ask(
             payload.question,
             record_type=payload.record_type,

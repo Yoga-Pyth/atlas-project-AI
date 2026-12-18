@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,22 @@ class RetrievalHit:
     document: str
     metadata: dict[str, Any]
     distance: float
+
+
+@dataclass(frozen=True)
+class RAGConfig:
+    """Feature flags for measuring each RAG v2 retrieval upgrade."""
+
+    hybrid: bool = False
+    rerank: bool = False
+    rewrite: bool = False
+
+
+@dataclass(frozen=True)
+class RAGTrace:
+    response: AskResponse
+    hits: list[RetrievalHit]
+    retrieval_query: str
 
 
 class Chunker:
@@ -170,19 +187,11 @@ class ChromaCorpusStore:
         limit: int = 4,
         record_type: str | None = None,
         source: str | None = None,
+        allowed_record_ids: set[str] | None = None,
     ) -> list[RetrievalHit]:
-        filters: list[dict[str, str]] = []
-        if record_type:
-            filters.append({"record_type": record_type})
-        if source:
-            filters.append({"source": source})
-        where: dict[str, Any] | None
-        if len(filters) == 1:
-            where = filters[0]
-        elif len(filters) > 1:
-            where = {"$and": filters}
-        else:
-            where = None
+        if allowed_record_ids is not None and not allowed_record_ids:
+            return []
+        where = self._where(record_type, source, allowed_record_ids)
 
         result = self.collection.query(
             query_texts=[query],
@@ -209,6 +218,90 @@ class ChromaCorpusStore:
                 )
         return hits
 
+    def search_hybrid(
+        self,
+        query: str,
+        *,
+        limit: int = 4,
+        record_type: str | None = None,
+        source: str | None = None,
+        allowed_record_ids: set[str] | None = None,
+    ) -> list[RetrievalHit]:
+        """Combine cosine vector rank and lexical rank with reciprocal rank fusion."""
+        if allowed_record_ids is not None and not allowed_record_ids:
+            return []
+
+        vector_hits = self.search(
+            query,
+            limit=max(limit * 2, 4),
+            record_type=record_type,
+            source=source,
+            allowed_record_ids=allowed_record_ids,
+        )
+        where = self._where(record_type, source, allowed_record_ids)
+        result = self.collection.get(where=where, include=["documents", "metadatas"])
+        ids = result.get("ids", [])
+        documents = result.get("documents", [])
+        metadatas = result.get("metadatas", [])
+        lexical_hits = [
+            RetrievalHit(
+                id=chunk_id,
+                document=document,
+                metadata=metadata,
+                distance=1.0,
+            )
+            for chunk_id, document, metadata in zip(
+                ids, documents, metadatas, strict=True
+            )
+        ]
+        lexical_hits.sort(
+            key=lambda hit: self._lexical_score(query, hit.document),
+            reverse=True,
+        )
+
+        fused: dict[str, float] = {}
+        for rank, hit in enumerate(vector_hits, start=1):
+            fused[hit.id] = fused.get(hit.id, 0.0) + 1 / (60 + rank)
+        for rank, hit in enumerate(lexical_hits, start=1):
+            fused[hit.id] = fused.get(hit.id, 0.0) + 1 / (60 + rank)
+
+        by_id = {hit.id: hit for hit in lexical_hits}
+        by_id.update({hit.id: hit for hit in vector_hits})
+        ranked_ids = sorted(fused, key=fused.get, reverse=True)
+        return [by_id[chunk_id] for chunk_id in ranked_ids[:limit]]
+
+    @staticmethod
+    def _lexical_score(query: str, document: str) -> float:
+        query_terms = Counter(ChromaCorpusStore._terms(query))
+        document_terms = Counter(ChromaCorpusStore._terms(document))
+        return sum(
+            count * document_terms.get(term, 0)
+            for term, count in query_terms.items()
+        )
+
+    @staticmethod
+    def _terms(text: str) -> list[str]:
+        return re.findall(r"[a-z0-9]+", text.lower())
+
+    @staticmethod
+    def _where(
+        record_type: str | None,
+        source: str | None,
+        allowed_record_ids: set[str] | None,
+    ) -> dict[str, Any] | None:
+        filters: list[dict[str, Any]] = []
+        if record_type:
+            filters.append({"record_type": record_type})
+        if source:
+            filters.append({"source": source})
+        if allowed_record_ids is not None:
+            filters.append({"record_id": {"$in": sorted(allowed_record_ids)}})
+        if len(filters) == 1:
+            return filters[0]
+        if len(filters) > 1:
+            return {"$and": filters}
+        return None
+
 
 class RAGEngine:
     """Retrieve corpus evidence, augment a prompt, and validate citations."""
@@ -219,10 +312,12 @@ class RAGEngine:
         provider: LLMProvider | None,
         *,
         chunker: Chunker | None = None,
+        config: RAGConfig | None = None,
     ) -> None:
         self.store = store
         self.provider = provider
         self.chunker = chunker or Chunker()
+        self.config = config or RAGConfig()
         self._indexed_fingerprint: str | None = None
 
     def index(self, records: list[CorpusRecord]) -> None:
@@ -239,16 +334,32 @@ class RAGEngine:
         *,
         record_type: str | None = None,
         source: str | None = None,
+        allowed_record_ids: set[str] | None = None,
     ) -> AskResponse:
-        hits = await asyncio.to_thread(
-            self.store.search,
+        trace = await self.ask_trace(
             question,
-            limit=4,
             record_type=record_type,
             source=source,
+            allowed_record_ids=allowed_record_ids,
+        )
+        return trace.response
+
+    async def ask_trace(
+        self,
+        question: str,
+        *,
+        record_type: str | None = None,
+        source: str | None = None,
+        allowed_record_ids: set[str] | None = None,
+    ) -> RAGTrace:
+        hits, retrieval_query = await self.retrieve(
+            question,
+            record_type=record_type,
+            source=source,
+            allowed_record_ids=allowed_record_ids,
         )
         if not hits or self.provider is None:
-            return self._no_answer()
+            return RAGTrace(self._no_answer(), hits, retrieval_query)
 
         context = "\n\n".join(
             f"[{number}] {hit.metadata['title']}\n"
@@ -275,13 +386,73 @@ class RAGEngine:
             not citation_numbers
             or any(number not in valid_numbers for number in citation_numbers)
         ):
-            return self._no_answer()
+            return RAGTrace(self._no_answer(), hits, retrieval_query)
 
         sources = [
             self._source_citation(number, hits[number - 1])
             for number in dict.fromkeys(citation_numbers)
         ]
-        return AskResponse(answer=answer, found=True, sources=sources)
+        return RAGTrace(
+            AskResponse(answer=answer, found=True, sources=sources),
+            hits,
+            retrieval_query,
+        )
+
+    async def retrieve(
+        self,
+        question: str,
+        *,
+        record_type: str | None = None,
+        source: str | None = None,
+        allowed_record_ids: set[str] | None = None,
+    ) -> tuple[list[RetrievalHit], str]:
+        retrieval_query = question
+        if self.config.rewrite and self.provider is not None:
+            retrieval_query = await self._rewrite_query(question)
+
+        search = self.store.search_hybrid if self.config.hybrid else self.store.search
+        search_kwargs: dict[str, Any] = {
+            "limit": 4,
+            "record_type": record_type,
+            "source": source,
+        }
+        if allowed_record_ids is not None:
+            search_kwargs["allowed_record_ids"] = allowed_record_ids
+        hits = await asyncio.to_thread(
+            search,
+            retrieval_query,
+            **search_kwargs,
+        )
+        if self.config.rerank:
+            hits = self._rerank(hits, retrieval_query)
+        return hits, retrieval_query
+
+    async def _rewrite_query(self, question: str) -> str:
+        reply = await self.provider.generate(  # type: ignore[union-attr]
+            system_prompt=(
+                "Rewrite the user's question as a concise retrieval query. "
+                "Preserve named entities and intent. Return only the query."
+            ),
+            user_prompt=question,
+            max_tokens=100,
+        )
+        rewritten = reply.content.strip().splitlines()[0].strip()
+        return rewritten or question
+
+    @staticmethod
+    def _rerank(
+        hits: list[RetrievalHit],
+        query: str,
+    ) -> list[RetrievalHit]:
+        query_terms = set(ChromaCorpusStore._terms(query))
+
+        def score(hit: RetrievalHit) -> float:
+            hit_terms = set(ChromaCorpusStore._terms(hit.document))
+            overlap = len(query_terms & hit_terms) / max(1, len(query_terms))
+            vector_score = max(0.0, 1.0 - hit.distance)
+            return overlap + 0.25 * vector_score
+
+        return sorted(hits, key=score, reverse=True)
 
     def _source_citation(
         self,

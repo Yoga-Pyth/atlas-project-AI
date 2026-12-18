@@ -1,0 +1,38 @@
+[
+  {
+    "question": "What checks should I follow when an API returns an error?",
+    "reference_answer": "Confirm the endpoint URL, check authentication credentials, inspect the HTTP status code, and retry temporary server errors with backoff.",
+    "expected_record_ids": ["md:api_guide"],
+    "rewrite_query": "API troubleshooting endpoint URL authentication credentials HTTP status code temporary server error retry backoff"
+  },
+  {
+    "question": "How do I define a Python function?",
+    "reference_answer": "Define a function with the def keyword and group reusable instructions in it.",
+    "expected_record_ids": ["md:python_basics"],
+    "rewrite_query": "Python function definition def keyword reusable instructions"
+  },
+  {
+    "question": "What should I do if login fails after a password reset?",
+    "reference_answer": "The ticket says a user cannot sign in after a password reset.",
+    "expected_record_ids": ["ticket:1001"],
+    "rewrite_query": "login failure password reset cannot sign in"
+  },
+  {
+    "question": "Why is the dashboard slow?",
+    "reference_answer": "The dashboard takes more than ten seconds to load.",
+    "expected_record_ids": ["ticket:1002"],
+    "rewrite_query": "dashboard slow more than ten seconds load"
+  },
+  {
+    "question": "Where is the missing monthly report?",
+    "reference_answer": "The monthly report is not visible in downloads.",
+    "expected_record_ids": ["ticket:1003"],
+    "rewrite_query": "monthly report missing not visible downloads"
+  },
+  {
+    "question": "What is a Python variable?",
+    "reference_answer": "A variable stores values such as strings, numbers, and booleans.",
+    "expected_record_ids": ["md:python_basics"],
+    "rewrite_query": "Python variable stores values strings numbers booleans"
+  }
+]

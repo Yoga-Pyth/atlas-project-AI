@@ -20,6 +20,7 @@ atlas = "atlas_project_ai.cli:main"
 dev = "atlas_project_ai.dev:main"
 atlas-ingest = "atlas_project_ai.ingest.cli:main"
 atlas-prompt-regression = "atlas.prompts.cli:main"
+atlas-rag-evaluation = "atlas_project_ai.evaluation:main"
 
 [build-system]
 requires = ["uv_build>=0.13.13,<0.14.0"]

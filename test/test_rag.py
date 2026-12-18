@@ -15,6 +15,7 @@ from atlas_project_ai.rag import (
     NO_ANSWER,
     ChromaCorpusStore,
     Chunker,
+    RAGConfig,
     RAGEngine,
     RetrievalHit,
 )
@@ -79,6 +80,7 @@ class FakeProvider:
 class FakeStore:
     def __init__(self, hits: list[RetrievalHit]) -> None:
         self.hits = hits
+        self.queries: list[str] = []
 
     def replace(self, chunks: list[Any]) -> None:
         pass
@@ -91,7 +93,40 @@ class FakeStore:
         record_type: str | None,
         source: str | None,
     ) -> list[RetrievalHit]:
+        self.queries.append(query)
         return self.hits
+
+    def search_hybrid(
+        self,
+        query: str,
+        *,
+        limit: int,
+        record_type: str | None,
+        source: str | None,
+    ) -> list[RetrievalHit]:
+        self.queries.append(query)
+        return self.hits
+
+
+class RewriteProvider:
+    async def generate(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        max_tokens: int,
+    ) -> ModelReply:
+        content = (
+            "python function"
+            if system_prompt.startswith("Rewrite the user's question")
+            else "Python functions use def [1]."
+        )
+        return ModelReply(
+            content=content,
+            prompt_tokens=10,
+            completion_tokens=10,
+            model="fake",
+        )
 
 
 def record(
@@ -177,6 +212,33 @@ async def test_rag_no_answer_without_relevant_hits() -> None:
     assert provider.calls == 0
 
 
+@pytest.mark.asyncio
+async def test_rag_v2_rewrites_and_reranks_retrieval() -> None:
+    less_relevant = hit()
+    more_relevant = RetrievalHit(
+        id="chunk-2",
+        document="Python Basics\n\nA function is defined with def.",
+        metadata={
+            **less_relevant.metadata,
+            "record_id": "doc-2",
+            "title": "Python Basics",
+        },
+        distance=0.9,
+    )
+    store = FakeStore([less_relevant, more_relevant])
+    engine = RAGEngine(
+        store,  # type: ignore[arg-type]
+        RewriteProvider(),  # type: ignore[arg-type]
+        config=RAGConfig(hybrid=True, rerank=True, rewrite=True),
+    )
+
+    hits, retrieval_query = await engine.retrieve("How is a function made?")
+
+    assert retrieval_query == "python function"
+    assert store.queries == ["python function"]
+    assert hits[0].metadata["record_id"] == "doc-2"
+
+
 def test_chroma_metadata_filter_is_applied(tmp_path: Path) -> None:
     store = ChromaCorpusStore(
         tmp_path,
@@ -196,6 +258,14 @@ def test_chroma_metadata_filter_is_applied(tmp_path: Path) -> None:
 
     assert hits
     assert all(hit.metadata["record_type"] == "ticket" for hit in hits)
+
+    allowed_hits = store.search(
+        "Remote work is allowed",
+        limit=4,
+        allowed_record_ids={"doc-1"},
+    )
+    assert allowed_hits
+    assert all(hit.metadata["record_id"] == "doc-1" for hit in allowed_hits)
 
 
 def test_ask_endpoint_returns_grounded_response(monkeypatch) -> None:
