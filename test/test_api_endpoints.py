@@ -1,7 +1,9 @@
+import os
+
 import pytest
 from fastapi.testclient import TestClient
 
-from atlas_project_ai.api.main import app, service
+from atlas_project_ai.api.main import _configure_langsmith_destination, app, service
 
 AUTH_HEADERS = {"Authorization": "Bearer test-atlas-token"}
 
@@ -16,6 +18,20 @@ def test_health_endpoint():
         response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+
+
+def test_agent_destination_removes_legacy_project_variables(monkeypatch):
+    monkeypatch.setenv("LANGSMITH_AGENT_ID", "atlas-project-ai")
+    monkeypatch.setenv("LANGSMITH_AGENT_ENVIRONMENT", "local")
+    monkeypatch.setenv("LANGCHAIN_PROJECT", "atlas-copilot")
+    monkeypatch.setenv("LANGCHAIN_SESSION", "stale-session")
+    monkeypatch.setenv("LANGSMITH_PROJECT", "stale-project")
+
+    _configure_langsmith_destination()
+
+    assert "LANGCHAIN_PROJECT" not in os.environ
+    assert "LANGCHAIN_SESSION" not in os.environ
+    assert "LANGSMITH_PROJECT" not in os.environ
 
 
 def test_vite_fallback_port_is_allowed_by_cors():

@@ -46,6 +46,11 @@ class AskRequest(BaseModel):
     question: str = Field(min_length=10, max_length=20_000)
     record_type: Literal["document", "ticket", "api_record"] | None = None
     source: str | None = Field(default=None, max_length=500)
+    conversation_id: str | None = Field(default=None, max_length=128)
+
+
+class ClearMemoryRequest(BaseModel):
+    conversation_id: str = Field(min_length=1, max_length=128)
 
 
 class SourceCitation(BaseModel):

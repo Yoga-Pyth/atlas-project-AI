@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { sendChatMessage } from "../services/chatService";
+import { clearChatMemory, sendChatMessage } from "../services/chatService";
 import { ApiError } from "../services/api";
 import type { ChatMessage, SourceCitation } from "../types/chat";
 import { useAuth } from "../auth/AuthProvider";
@@ -22,6 +22,13 @@ function createMessage(
   };
 }
 
+function createConversationId(): string {
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    return crypto.randomUUID();
+  }
+  return `conversation-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 export function useChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([
     createMessage(
@@ -36,16 +43,24 @@ export function useChat() {
   const controllerRef = useRef<AbortController | null>(null);
   const lastPromptRef = useRef<string | null>(null);
   const firstTokenLatencyRef = useRef<number | null>(null);
+  const conversationIdRef = useRef(createConversationId());
   const queryClient = useQueryClient();
   const { token } = useAuth();
   const { mutateAsync, isPending, reset: resetMutation } = useMutation({
-    mutationFn: ({ text, signal, token, onToken, onSources }: {
+    mutationFn: ({ text, signal, token, conversationId, onToken, onSources }: {
       text: string;
       signal: AbortSignal;
       token: string;
+      conversationId: string;
       onToken: (token: string) => void;
       onSources: (sources: SourceCitation[]) => void;
-    }) => sendChatMessage(text, { signal, token, onToken, onSources }),
+    }) => sendChatMessage(text, {
+      signal,
+      token,
+      conversationId,
+      onToken,
+      onSources,
+    }),
     retry: false,
   });
   const isTyping = isPending;
@@ -96,6 +111,7 @@ export function useChat() {
         text: trimmedText,
         signal: controller.signal,
         token,
+        conversationId: conversationIdRef.current,
         onToken: (token) => {
           if (!mountedRef.current || activeRequestRef.current !== requestId) {
             return;
@@ -195,7 +211,7 @@ export function useChat() {
     }
   }, [startMessage]);
 
-  const clearMessages = useCallback(() => {
+  const clearMessages = useCallback(async () => {
     activeRequestRef.current += 1;
     controllerRef.current?.abort();
     controllerRef.current = null;
@@ -210,7 +226,18 @@ export function useChat() {
     ]);
     setError(null);
     setStatus("Ready");
-  }, [resetMutation]);
+    if (token) {
+      try {
+        await clearChatMemory(conversationIdRef.current, token);
+      } catch (caughtError) {
+        setError(
+          caughtError instanceof Error
+            ? caughtError.message
+            : "Could not clear Atlas conversation memory.",
+        );
+      }
+    }
+  }, [resetMutation, token]);
 
   return {
     messages,

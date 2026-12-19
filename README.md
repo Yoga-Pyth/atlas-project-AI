@@ -3,6 +3,71 @@
 Atlas Copilot is an authenticated RAG application for support documents,
 tickets, and API records.
 
+## Day 13: LCEL, memory, streaming, and tracing
+
+Atlas Copilot now uses LangChain Core LCEL runnables for the RAG pipeline:
+
+- A retriever runnable applies hybrid search, reranking, ACL filters, and query
+  rewriting.
+- A prompt runnable supplies grounded context, the question, and bounded
+  conversation history.
+- A model runnable invokes the configured LLM.
+- A parser runnable converts model output to a string.
+- A request-level LangSmith trace groups retrieval, rewrite, prompt, model,
+  parser, and response steps under one root run.
+
+Conversation memory is bounded to the latest six turns per conversation ID.
+Only questions and successful grounded answers are stored. Retrieved context,
+citations, and older turns are not retained.
+
+The React UI consumes `POST /ask/stream` as server-sent events. Token events
+update the assistant message while a final `done` event supplies the grounded
+answer and citations.
+
+### LangSmith configuration
+
+Set the following values in `.env`:
+
+```env
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=your-langsmith-api-key
+LANGSMITH_ENDPOINT=https://api.smith.langchain.com
+LANGSMITH_AGENT_ID=atlas-project-ai
+LANGSMITH_AGENT_ENVIRONMENT=local
+```
+
+The API enables tracing only when `LANGSMITH_API_KEY` is configured. Agent
+traces are addressed to `atlas-project-ai` in the `local` environment. Never
+commit `.env` or share the key.
+
+### Run Day 13
+
+Install or refresh Python dependencies:
+
+```powershell
+uv sync
+```
+
+Start the API:
+
+```powershell
+uv run dev
+```
+
+Start the frontend:
+
+```powershell
+npm run dev --prefix src/frontend
+```
+
+Run the RAG evaluation:
+
+```powershell
+uv run atlas-rag-evaluation
+```
+
+The evaluation report remains at [evaluation/report.md](evaluation/report.md).
+
 ## Day 12: RAG v2 and evaluation
 
 

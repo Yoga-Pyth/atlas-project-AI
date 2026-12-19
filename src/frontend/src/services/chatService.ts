@@ -10,23 +10,33 @@ interface AskResponse {
 interface StreamCallbacks {
   signal: AbortSignal;
   token: string;
+  conversationId?: string;
   onToken: (token: string) => void;
   onSources: (sources: SourceCitation[]) => void;
 }
 
 export async function sendChatMessage(
   text: string,
-  { signal, token, onToken, onSources }: StreamCallbacks,
+  {
+    signal,
+    token,
+    conversationId,
+    onToken,
+    onSources,
+  }: StreamCallbacks,
 ): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/ask`, {
+    response = await fetch(`${API_BASE_URL}/ask/stream`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ question: text }),
+      body: JSON.stringify({
+        question: text,
+        ...(conversationId ? { conversation_id: conversationId } : {}),
+      }),
       signal,
     });
   } catch (error) {
@@ -48,16 +58,64 @@ export async function sendChatMessage(
     }
     throw createHttpError(response.status, detail);
   }
+  if (!response.body) {
+    throw new ApiError(
+      "The Atlas service returned an invalid stream.",
+      "network",
+    );
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let answer = "";
+  let completed = false;
+
   try {
-    const payload = (await response.json()) as AskResponse;
-    if (
-      typeof payload.answer !== "string" ||
-      !Array.isArray(payload.sources)
-    ) {
-      throw new Error("Invalid ask response");
+    while (!completed) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split("\n\n");
+      buffer = blocks.pop() ?? "";
+
+      for (const block of blocks) {
+        const event = parseSseBlock(block);
+        if (!event) {
+          continue;
+        }
+        if (event.type === "token") {
+          answer += JSON.parse(event.data) as string;
+          onToken(answer);
+        } else if (event.type === "done") {
+          const payload = JSON.parse(event.data) as AskResponse;
+          if (
+            typeof payload.answer !== "string" ||
+            !Array.isArray(payload.sources)
+          ) {
+            throw new Error("Invalid ask response");
+          }
+          if (!answer) {
+            onToken(payload.answer);
+          }
+          onSources(payload.sources);
+          completed = true;
+        } else if (event.type === "error") {
+          const errorPayload = JSON.parse(event.data) as { detail?: unknown };
+          throw new ApiError(
+            typeof errorPayload.detail === "string"
+              ? errorPayload.detail
+              : "The Atlas response stream failed.",
+            "server",
+          );
+        }
+      }
     }
-    onToken(payload.answer);
-    onSources(payload.sources);
+    if (!completed) {
+      throw new Error("The Atlas response stream ended before completion.");
+    }
   } catch (error) {
     if (signal.aborted) {
       throw error;
@@ -65,6 +123,45 @@ export async function sendChatMessage(
     throw new ApiError(
       "The Atlas service returned an invalid response.",
       "network",
+    );
+  }
+}
+
+interface SseEvent {
+  type: string;
+  data: string;
+}
+
+function parseSseBlock(block: string): SseEvent | null {
+  let type = "";
+  let data = "";
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event: ")) {
+      type = line.slice(7);
+    } else if (line.startsWith("data: ")) {
+      data += line.slice(6);
+    }
+  }
+  return type && data ? { type, data } : null;
+}
+
+export async function clearChatMemory(
+  conversationId: string,
+  token: string,
+): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}/ask/memory/clear`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ conversation_id: conversationId }),
+  });
+  if (!response.ok) {
+    throw new ApiError(
+      "Could not clear the Atlas conversation memory.",
+      "server",
+      response.status,
     );
   }
 }

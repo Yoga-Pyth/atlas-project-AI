@@ -1,6 +1,8 @@
 """Atlas Copilot asynchronous HTTP API."""
 
 import asyncio
+import json
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -8,14 +10,17 @@ from pathlib import Path
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from langchain_openai import ChatOpenAI
 
 from atlas_project_ai.api.auth import require_bearer_token
 from atlas_project_ai.api.auth import router as auth_router
 from atlas_project_ai.api.schemas import (
     AskRequest,
     AskResponse,
+    ClearMemoryRequest,
     DocumentsResponse,
     HealthResponse,
     IngestRequest,
@@ -30,6 +35,25 @@ from atlas_project_ai.llm.telemetry import TelemetryStore
 from atlas_project_ai.rag import ChromaCorpusStore, RAGConfig, RAGEngine
 
 load_dotenv()
+logger = logging.getLogger(__name__)
+
+
+def _configure_langsmith_destination() -> None:
+    if not (
+        os.getenv("LANGSMITH_AGENT_ID")
+        and os.getenv("LANGSMITH_AGENT_ENVIRONMENT")
+    ):
+        return
+    for variable in (
+        "LANGCHAIN_PROJECT",
+        "LANGCHAIN_SESSION",
+        "LANGSMITH_PROJECT",
+    ):
+        os.environ.pop(variable, None)
+
+
+_configure_langsmith_destination()
+
 service = AtlasService(
     max_concurrency=int(os.getenv("ATLAS_API_MAX_CONCURRENCY", "2")),
     max_attempts=int(os.getenv("ATLAS_SERVICE_MAX_ATTEMPTS", "2")),
@@ -39,6 +63,9 @@ service = AtlasService(
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    if os.getenv("LANGSMITH_API_KEY"):
+        os.environ["LANGSMITH_TRACING"] = "true"
+
     api_key = os.getenv("LLM_API_KEY")
     model = os.getenv("LLM_MODEL", "gpt-4o-mini")
     provider = None
@@ -58,6 +85,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
     else:
         app.state.summarizer = None
+    chat_model = None
+    if api_key:
+        chat_model = ChatOpenAI(
+            api_key=api_key,
+            model=model,
+            base_url=os.getenv("LLM_BASE_URL", "https://api.openai.com/v1"),
+            timeout=float(os.getenv("LLM_TIMEOUT_SECONDS", "20")),
+            temperature=0,
+            max_tokens=700,
+            streaming=True,
+        )
     app.state.rag_engine = RAGEngine(
         store=ChromaCorpusStore(
             Path(os.getenv("ATLAS_CHROMA_PATH", "data/chroma")),
@@ -68,6 +106,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         ),
         provider=provider,
         config=RAGConfig(hybrid=True, rerank=True, rewrite=True),
+        model=chat_model,
     )
     allowed_record_ids = os.getenv("ATLAS_ALLOWED_RECORD_IDS")
     app.state.allowed_record_ids = (
@@ -198,17 +237,106 @@ async def ask(payload: AskRequest) -> AskResponse:
                 record_type=payload.record_type,
                 source=payload.source,
                 allowed_record_ids=allowed_record_ids,
+                conversation_id=payload.conversation_id,
             )
         return await rag_engine.ask(
             payload.question,
             record_type=payload.record_type,
             source=payload.source,
+            conversation_id=payload.conversation_id,
         )
     except (httpx.HTTPError, KeyError, OSError, RuntimeError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="The grounded answer service failed to generate a response.",
         ) from exc
+
+
+@app.post(
+    "/ask/stream",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+    tags=["chat"],
+    dependencies=[Depends(require_bearer_token)],
+)
+async def ask_stream(payload: AskRequest, request: Request) -> StreamingResponse:
+    rag_engine = getattr(request.app.state, "rag_engine", None)
+    if rag_engine is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Retrieval service is not available.",
+        )
+
+    if not service.documents:
+        try:
+            await service.ingest()
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
+
+    async def events():
+        try:
+            await asyncio.to_thread(rag_engine.index, service.documents)
+            allowed_record_ids = getattr(
+                request.app.state,
+                "allowed_record_ids",
+                None,
+            )
+            async for event in rag_engine.stream_ask(
+                payload.question,
+                record_type=payload.record_type,
+                source=payload.source,
+                allowed_record_ids=allowed_record_ids,
+                conversation_id=payload.conversation_id,
+            ):
+                if event.kind == "token":
+                    yield f"event: token\ndata: {json.dumps(event.value)}\n\n"
+                else:
+                    yield (
+                        "event: done\ndata: "
+                        + event.value.model_dump_json()
+                        + "\n\n"
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("The grounded answer stream failed")
+            yield (
+                "event: error\ndata: "
+                + json.dumps(
+                    {
+                        "detail": (
+                            "The grounded answer stream failed. "
+                            "Retry your message."
+                        )
+                    }
+                )
+                + "\n\n"
+            )
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post(
+    "/ask/memory/clear",
+    tags=["chat"],
+    dependencies=[Depends(require_bearer_token)],
+)
+async def clear_memory(payload: ClearMemoryRequest, request: Request) -> dict:
+    rag_engine = getattr(request.app.state, "rag_engine", None)
+    if rag_engine is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Retrieval service is not available.",
+        )
+    rag_engine.clear_memory(payload.conversation_id)
+    return {"cleared": True}
 
 
 app.include_router(auth_router)

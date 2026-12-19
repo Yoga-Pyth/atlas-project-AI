@@ -9,21 +9,24 @@ describe("sendChatMessage", () => {
   });
 
   it("returns a grounded answer and its sources", async () => {
+    const answer = "Remote work is allowed [1].";
+    const sources = [{
+      number: 1,
+      id: "doc-1",
+      title: "Remote Work Policy",
+      source: "data/markdown/policy.md",
+      record_type: "document",
+      chunk_index: 0,
+      url: "https://example.test/policy",
+    }];
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
-      JSON.stringify({
-        answer: "Remote work is allowed [1].",
+      `event: token\ndata: ${JSON.stringify(answer)}\n\n`
+      + `event: done\ndata: ${JSON.stringify({
+        answer,
         found: true,
-        sources: [{
-          number: 1,
-          id: "doc-1",
-          title: "Remote Work Policy",
-          source: "data/markdown/policy.md",
-          record_type: "document",
-          chunk_index: 0,
-          url: "https://example.test/policy",
-        }],
-      }),
-      { headers: { "Content-Type": "application/json" } },
+        sources,
+      })}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
     )));
     const answers: string[] = [];
     const sourceSets: unknown[] = [];
@@ -35,7 +38,7 @@ describe("sendChatMessage", () => {
       onSources: (sources) => sourceSets.push(sources),
     });
 
-    expect(answers).toEqual(["Remote work is allowed [1]."]);
+    expect(answers).toEqual([answer]);
     expect(sourceSets).toHaveLength(1);
     expect(sourceSets[0]).toEqual([
       expect.objectContaining({ number: 1, title: "Remote Work Policy" }),

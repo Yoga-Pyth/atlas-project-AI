@@ -5,16 +5,18 @@ import type { ReactNode } from "react";
 
 import { useChat } from "../hooks/useChat";
 import { ApiError } from "../services/api";
-import { sendChatMessage } from "../services/chatService";
+import { clearChatMemory, sendChatMessage } from "../services/chatService";
 
 vi.mock("../services/chatService", () => ({
   sendChatMessage: vi.fn(),
+  clearChatMemory: vi.fn(),
 }));
 vi.mock("../auth/AuthProvider", () => ({
   useAuth: () => ({ token: "test-token" }),
 }));
 
 const mockedSendChatMessage = vi.mocked(sendChatMessage);
+const mockedClearChatMemory = vi.mocked(clearChatMemory);
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -28,6 +30,8 @@ function createWrapper() {
 describe("useChat", () => {
   beforeEach(() => {
     mockedSendChatMessage.mockReset();
+    mockedClearChatMemory.mockReset();
+    mockedClearChatMemory.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -146,9 +150,8 @@ describe("useChat", () => {
       sendPromise = result.current.sendMessage("Analyze this ticket carefully");
     });
     await waitFor(() => expect(requestSignal).toBeDefined());
-    act(() => result.current.clearMessages());
-
     await act(async () => {
+      await result.current.clearMessages();
       await sendPromise;
     });
 

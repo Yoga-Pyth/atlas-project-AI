@@ -6,13 +6,23 @@ import asyncio
 import hashlib
 import json
 import re
-from collections import Counter
+from collections import Counter, deque
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from chromadb import PersistentClient
 from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.output_parsers import StrOutputParser
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+from langchain_core.runnables import Runnable, RunnableLambda
+from langsmith.run_helpers import (
+    get_current_run_tree,
+    set_run_metadata,
+    traceable,
+)
 
 from atlas_project_ai.api.schemas import AskResponse, SourceCitation
 from atlas_project_ai.ingest.schemas import CorpusRecord
@@ -52,6 +62,52 @@ class RAGTrace:
     response: AskResponse
     hits: list[RetrievalHit]
     retrieval_query: str
+
+
+@dataclass(frozen=True)
+class RetrievalContext:
+    hits: list[RetrievalHit]
+    query: str
+    context: str
+
+
+@dataclass(frozen=True)
+class RAGStreamEvent:
+    kind: str
+    value: str | AskResponse
+
+
+class ConversationMemory:
+    """Bounded per-conversation history for the RAG prompt."""
+
+    def __init__(self, max_turns: int = 6) -> None:
+        if max_turns < 1:
+            raise ValueError("max_turns must be at least 1")
+        self.max_turns = max_turns
+        self._histories: dict[str, deque[BaseMessage]] = {}
+
+    def history(self, conversation_id: str | None) -> list[BaseMessage]:
+        if conversation_id is None:
+            return []
+        return list(self._histories.get(conversation_id, []))
+
+    def add_turn(
+        self,
+        conversation_id: str | None,
+        question: str,
+        answer: str,
+    ) -> None:
+        if conversation_id is None:
+            return
+        history = self._histories.setdefault(
+            conversation_id,
+            deque(maxlen=self.max_turns * 2),
+        )
+        history.append(HumanMessage(content=question))
+        history.append(AIMessage(content=answer))
+
+    def clear(self, conversation_id: str) -> None:
+        self._histories.pop(conversation_id, None)
 
 
 class Chunker:
@@ -313,12 +369,56 @@ class RAGEngine:
         *,
         chunker: Chunker | None = None,
         config: RAGConfig | None = None,
+        model: Runnable[Any, Any] | None = None,
+        memory: ConversationMemory | None = None,
     ) -> None:
         self.store = store
         self.provider = provider
         self.chunker = chunker or Chunker()
         self.config = config or RAGConfig()
+        self.memory = memory or ConversationMemory()
         self._indexed_fingerprint: str | None = None
+        self.model = model or self._provider_model()
+        self.retriever = RunnableLambda(
+            self._retrieve_context,
+            name="atlas-retriever",
+        )
+        self.answer_prompt = ChatPromptTemplate.from_messages(
+            [
+                (
+                    "system",
+                    "You are Atlas Copilot. Answer only from the supplied context. "
+                    "Cite every factual statement with [n]. If the context is "
+                    "insufficient, "
+                    f"reply exactly: {NO_ANSWER}",
+                ),
+                MessagesPlaceholder("history"),
+                (
+                    "human",
+                    "Context:\n{context}\n\nQuestion:\n{question}",
+                ),
+            ]
+        )
+        self.rewrite_prompt = ChatPromptTemplate.from_messages(
+            [
+                (
+                    "system",
+                    "Rewrite the user's question as a concise retrieval query. "
+                    "Preserve named entities and intent. Return only the query.",
+                ),
+                ("human", "{question}"),
+            ]
+        )
+        self.answer_chain = (
+            self.answer_prompt | self.model | StrOutputParser()
+            if self.model is not None
+            else None
+        )
+        self.rewrite_chain = (
+            self.rewrite_prompt | self.model | StrOutputParser()
+            if self.model is not None
+            else None
+        )
 
     def index(self, records: list[CorpusRecord]) -> None:
         fingerprint = self._fingerprint(records)
@@ -335,15 +435,21 @@ class RAGEngine:
         record_type: str | None = None,
         source: str | None = None,
         allowed_record_ids: set[str] | None = None,
+        conversation_id: str | None = None,
     ) -> AskResponse:
         trace = await self.ask_trace(
             question,
             record_type=record_type,
             source=source,
             allowed_record_ids=allowed_record_ids,
+            conversation_id=conversation_id,
         )
         return trace.response
 
+    @traceable(
+        name="atlas-rag",
+        tags=["atlas-rag", "rag-v2"],
+    )
     async def ask_trace(
         self,
         question: str,
@@ -351,52 +457,110 @@ class RAGEngine:
         record_type: str | None = None,
         source: str | None = None,
         allowed_record_ids: set[str] | None = None,
+        conversation_id: str | None = None,
     ) -> RAGTrace:
+        if get_current_run_tree() is not None:
+            set_run_metadata(
+                conversation_id=conversation_id or "none",
+                thread_id=conversation_id or "none",
+            )
         hits, retrieval_query = await self.retrieve(
             question,
             record_type=record_type,
             source=source,
             allowed_record_ids=allowed_record_ids,
+            conversation_id=conversation_id,
         )
-        if not hits or self.provider is None:
-            return RAGTrace(self._no_answer(), hits, retrieval_query)
-
-        context = "\n\n".join(
-            f"[{number}] {hit.metadata['title']}\n"
-            f"Source: {hit.metadata['source']}\n"
-            f"{hit.document}"
-            for number, hit in enumerate(hits, start=1)
-        )
-        system_prompt = (
-            "You are Atlas Copilot. Answer only from the supplied context. "
-            "Cite every factual statement with [n]. If the context is insufficient, "
-            f"reply exactly: {NO_ANSWER}"
-        )
-        reply = await self.provider.generate(
-            system_prompt=system_prompt,
-            user_prompt=f"Context:\n{context}\n\nQuestion:\n{question}",
-            max_tokens=700,
-        )
-        answer = reply.content.strip()
-        citation_numbers = [
-            int(value) for value in re.findall(r"\[(\d+)\]", answer)
-        ]
-        valid_numbers = set(range(1, len(hits) + 1))
         if (
-            not citation_numbers
-            or any(number not in valid_numbers for number in citation_numbers)
+            not hits
+            or self.model is None
+            or self.answer_chain is None
         ):
             return RAGTrace(self._no_answer(), hits, retrieval_query)
 
-        sources = [
-            self._source_citation(number, hits[number - 1])
-            for number in dict.fromkeys(citation_numbers)
-        ]
+        answer = await self.answer_chain.ainvoke(
+            {
+                "context": self._format_context(hits),
+                "question": question,
+                "history": self.memory.history(conversation_id),
+            },
+            config={
+                "run_name": "atlas-rag-answer",
+                "tags": ["atlas-rag", "rag-v2"],
+                "metadata": {
+                    "conversation_id": conversation_id or "none",
+                    "thread_id": conversation_id or "none",
+                },
+            },
+        )
+        response = self._parse_response(answer, hits)
+        if not response.found:
+            return RAGTrace(self._no_answer(), hits, retrieval_query)
+
+        self.memory.add_turn(conversation_id, question, answer)
         return RAGTrace(
-            AskResponse(answer=answer, found=True, sources=sources),
+            response,
             hits,
             retrieval_query,
         )
+
+    @traceable(
+        name="atlas-rag-stream",
+        tags=["atlas-rag", "rag-v2", "stream"],
+    )
+    async def stream_ask(
+        self,
+        question: str,
+        *,
+        record_type: str | None = None,
+        source: str | None = None,
+        allowed_record_ids: set[str] | None = None,
+        conversation_id: str | None = None,
+    ) -> AsyncIterator[RAGStreamEvent]:
+        if get_current_run_tree() is not None:
+            set_run_metadata(
+                conversation_id=conversation_id or "none",
+                thread_id=conversation_id or "none",
+            )
+        hits, retrieval_query = await self.retrieve(
+            question,
+            record_type=record_type,
+            source=source,
+            allowed_record_ids=allowed_record_ids,
+            conversation_id=conversation_id,
+        )
+        if (
+            not hits
+            or self.model is None
+            or self.answer_chain is None
+        ):
+            yield RAGStreamEvent("done", self._no_answer())
+            return
+
+        answer_parts: list[str] = []
+        async for chunk in self.answer_chain.astream(
+            {
+                "context": self._format_context(hits),
+                "question": question,
+                "history": self.memory.history(conversation_id),
+            },
+            config={
+                "run_name": "atlas-rag-answer-stream",
+                "tags": ["atlas-rag", "rag-v2", "stream"],
+                "metadata": {
+                    "conversation_id": conversation_id or "none",
+                    "thread_id": conversation_id or "none",
+                },
+            },
+        ):
+            answer_parts.append(chunk)
+            yield RAGStreamEvent("token", chunk)
+
+        answer = "".join(answer_parts).strip()
+        response = self._parse_response(answer, hits)
+        if response.found:
+            self.memory.add_turn(conversation_id, question, answer)
+        yield RAGStreamEvent("done", response)
 
     async def retrieve(
         self,
@@ -405,17 +569,40 @@ class RAGEngine:
         record_type: str | None = None,
         source: str | None = None,
         allowed_record_ids: set[str] | None = None,
+        conversation_id: str | None = None,
     ) -> tuple[list[RetrievalHit], str]:
+        retrieval = await self.retriever.ainvoke(
+            {
+                "question": question,
+                "record_type": record_type,
+                "source": source,
+                "allowed_record_ids": allowed_record_ids,
+                "conversation_id": conversation_id,
+            },
+            config={
+                "run_name": "atlas-retriever",
+                "tags": ["atlas-rag", "retrieval"],
+                "metadata": {
+                    "conversation_id": conversation_id or "none",
+                    "thread_id": conversation_id or "none",
+                },
+            },
+        )
+        return retrieval.hits, retrieval.query
+
+    async def _retrieve_context(self, request: dict[str, Any]) -> RetrievalContext:
+        question = str(request["question"])
         retrieval_query = question
-        if self.config.rewrite and self.provider is not None:
+        if self.config.rewrite and self.model is not None:
             retrieval_query = await self._rewrite_query(question)
 
         search = self.store.search_hybrid if self.config.hybrid else self.store.search
         search_kwargs: dict[str, Any] = {
             "limit": 4,
-            "record_type": record_type,
-            "source": source,
+            "record_type": request.get("record_type"),
+            "source": request.get("source"),
         }
+        allowed_record_ids = request.get("allowed_record_ids")
         if allowed_record_ids is not None:
             search_kwargs["allowed_record_ids"] = allowed_record_ids
         hits = await asyncio.to_thread(
@@ -425,19 +612,77 @@ class RAGEngine:
         )
         if self.config.rerank:
             hits = self._rerank(hits, retrieval_query)
-        return hits, retrieval_query
+        return RetrievalContext(
+            hits=hits,
+            query=retrieval_query,
+            context=self._format_context(hits),
+        )
 
     async def _rewrite_query(self, question: str) -> str:
-        reply = await self.provider.generate(  # type: ignore[union-attr]
-            system_prompt=(
-                "Rewrite the user's question as a concise retrieval query. "
-                "Preserve named entities and intent. Return only the query."
-            ),
-            user_prompt=question,
-            max_tokens=100,
+        if self.rewrite_chain is None:
+            return question
+        rewritten = await self.rewrite_chain.ainvoke(
+            {"question": question},
+            config={
+                "run_name": "atlas-query-rewrite",
+                "tags": ["atlas-rag", "query-rewrite"],
+            },
         )
-        rewritten = reply.content.strip().splitlines()[0].strip()
+        rewritten = rewritten.strip().splitlines()[0].strip()
         return rewritten or question
+
+    def _provider_model(self) -> Runnable[Any, Any] | None:
+        if self.provider is None:
+            return None
+        return RunnableLambda(
+            self._invoke_provider_model,
+            name="atlas-model",
+        )
+
+    async def _invoke_provider_model(self, prompt_value: Any) -> AIMessage:
+        messages = prompt_value.to_messages()
+        system_prompt = str(messages[0].content)
+        user_prompt = "\n".join(str(message.content) for message in messages[1:])
+        reply = await self.provider.generate(  # type: ignore[union-attr]
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            max_tokens=700,
+        )
+        return AIMessage(content=reply.content)
+
+    @staticmethod
+    def _format_context(hits: list[RetrievalHit]) -> str:
+        return "\n\n".join(
+            f"[{number}] {hit.metadata['title']}\n"
+            f"Source: {hit.metadata['source']}\n"
+            f"{hit.document}"
+            for number, hit in enumerate(hits, start=1)
+        )
+
+    def _parse_response(
+        self,
+        answer: str,
+        hits: list[RetrievalHit],
+    ) -> AskResponse:
+        answer = answer.strip()
+        citation_numbers = [
+            int(value) for value in re.findall(r"\[(\d+)\]", answer)
+        ]
+        valid_numbers = set(range(1, len(hits) + 1))
+        if (
+            not citation_numbers
+            or any(number not in valid_numbers for number in citation_numbers)
+        ):
+            return self._no_answer()
+
+        sources = [
+            self._source_citation(number, hits[number - 1])
+            for number in dict.fromkeys(citation_numbers)
+        ]
+        return AskResponse(answer=answer, found=True, sources=sources)
+
+    def clear_memory(self, conversation_id: str) -> None:
+        self.memory.clear(conversation_id)
 
     @staticmethod
     def _rerank(
