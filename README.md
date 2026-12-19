@@ -3,25 +3,56 @@
 Atlas Copilot is an authenticated RAG application for support documents,
 tickets, and API records.
 
-## Day 13: LCEL, memory, streaming, and tracing
+## Day 13: LangChain Core and Orchestration Primitives
 
-Atlas Copilot now uses LangChain Core LCEL runnables for the RAG pipeline:
+Day 13 revisits the hand-written RAG pipeline and ports it onto composable
+LangChain runnables while preserving behaviour and visibility.
 
-- A retriever runnable applies hybrid search, reranking, ACL filters, and query
+The final outcome is:
+
+- RAG runs on LCEL.
+- Prompt, model, parser, and retriever steps are composable runnables.
+- Conversation memory is bounded per conversation ID.
+- The React UI receives streamed answer tokens through server-sent events.
+- LangSmith traces the complete request, including retrieval and generation.
+- The refactor matches the previous RAG evaluation scores.
+
+### Guiding questions
+
+- **Which parts map cleanly onto runnables?** Prompt formatting, model
+  invocation, output parsing, and retriever orchestration map cleanly.
+- **Which parts resist the abstraction?** ACL filtering, hybrid retrieval,
+  reranking, citation validation, and the final response contract still need
+  explicit application logic.
+- **What should memory remember?** Keep only the latest questions and
+  successful grounded answers for the active conversation.
+- **What should memory forget?** Do not retain retrieved context, citations,
+  failed answers, or turns older than the configured limit.
+- **What does a good trace answer?** A trace shows the request tree, inputs
+  and outputs at each step, timing, errors, and the conversation thread.
+- **How do you verify behaviour?** Compare retrieval, citation validation,
+  streaming, memory, and the deterministic evaluation report before and after
+  the refactor.
+
+### LCEL pipeline
+
+The RAG engine uses:
+
+- A retriever runnable for hybrid search, reranking, ACL filters, and query
   rewriting.
-- A prompt runnable supplies grounded context, the question, and bounded
+- A prompt runnable for grounded context, the current question, and bounded
   conversation history.
-- A model runnable invokes the configured LLM.
-- A parser runnable converts model output to a string.
-- A request-level LangSmith trace groups retrieval, rewrite, prompt, model,
-  parser, and response steps under one root run.
+- A model runnable for configured LLM invocation.
+- A parser runnable for converting model output to text.
+- A request-level LangSmith trace that groups retrieval, rewrite, prompt,
+  model, parser, and response steps under one root run.
 
 Conversation memory is bounded to the latest six turns per conversation ID.
 Only questions and successful grounded answers are stored. Retrieved context,
 citations, and older turns are not retained.
 
 The React UI consumes `POST /ask/stream` as server-sent events. Token events
-update the assistant message while a final `done` event supplies the grounded
+update the assistant message while the final `done` event supplies the grounded
 answer and citations.
 
 ### LangSmith configuration
@@ -36,16 +67,27 @@ LANGSMITH_AGENT_ID=atlas-project-ai
 LANGSMITH_AGENT_ENVIRONMENT=local
 ```
 
-The API enables tracing only when `LANGSMITH_API_KEY` is configured. Agent
-traces are addressed to `atlas-project-ai` in the `local` environment. Never
-commit `.env` or share the key.
+Agent traces are addressed to `atlas-project-ai` in the `local` environment.
+Do not set `LANGCHAIN_PROJECT`, `LANGCHAIN_SESSION`, or `LANGSMITH_PROJECT`
+when using agent addressing. The API removes those legacy project variables
+when it starts.
 
-### Run Day 13
+Never commit `.env` or share a LangSmith API key.
+
+### Commands used for Day 13
+
+From the repository root:
 
 Install or refresh Python dependencies:
 
 ```powershell
 uv sync
+```
+
+Install frontend dependencies:
+
+```powershell
+npm ci --prefix src/frontend
 ```
 
 Start the API:
@@ -66,10 +108,60 @@ Run the RAG evaluation:
 uv run atlas-rag-evaluation
 ```
 
-The evaluation report remains at [evaluation/report.md](evaluation/report.md).
+Run the focused backend tests:
+
+```powershell
+uv run pytest test/test_rag.py test/test_api_endpoints.py
+```
+
+Run the full backend test suite:
+
+```powershell
+uv run pytest
+```
+
+Run backend lint:
+
+```powershell
+uv run ruff check src test
+```
+
+Run the frontend tests:
+
+```powershell
+npm test --prefix src/frontend
+```
+
+Build the frontend:
+
+```powershell
+npm run build --prefix src/frontend
+```
+
+The frontend runs at <http://localhost:5173>. The API runs at
+<http://127.0.0.1:8001>.
+
+### LangSmith conflict check
+
+If the API reports that both a project and an agent address are set, verify
+the process environment and remove the legacy project destination:
+
+```powershell
+Get-ChildItem Env: | Where-Object {
+  $_.Name -in @(
+    'LANGCHAIN_PROJECT',
+    'LANGCHAIN_SESSION',
+    'LANGSMITH_PROJECT',
+    'LANGSMITH_AGENT_ID',
+    'LANGSMITH_AGENT_ENVIRONMENT'
+  )
+}
+```
+
+The application now removes legacy project variables during startup when
+`LANGSMITH_AGENT_ID` and `LANGSMITH_AGENT_ENVIRONMENT` are configured.
 
 ## Day 12: RAG v2 and evaluation
-
 
 - Hybrid retrieval combines vector similarity with lexical ranking using
   reciprocal rank fusion.
@@ -154,13 +246,6 @@ evaluation harness, not yet an HTTP-level `/ask` harness.
 
 ## Run the application
 
-Install dependencies:
-
-```powershell
-uv sync
-npm ci --prefix src/frontend
-```
-
 Create `.env`:
 
 ```powershell
@@ -183,23 +268,14 @@ LLM_BASE_URL=https://api.openai.com/v1
 
 If `LLM_API_KEY` is empty, `/ask` returns the explicit no-answer response.
 
-Start the API:
-
-```powershell
-uv run dev
-```
-
-Start the frontend:
-
-```powershell
-npm run dev --prefix src/frontend
-```
+Start the API and frontend with the commands in
+[Commands used for Day 13](#commands-used-for-day-13).
 
 Open:
 
 - Frontend: <http://localhost:5173>
-- API docs: <http://127.0.0.1:8000/docs>
-- API health: <http://127.0.0.1:8000/health>
+- API docs: <http://127.0.0.1:8001/docs>
+- API health: <http://127.0.0.1:8001/health>
 
 ## Access control
 
@@ -218,7 +294,7 @@ allowlist; per-user or per-role authorization is not yet implemented.
 Replace `YOUR_ATLAS_AUTH_TOKEN` with the value from `.env`:
 
 ```powershell
-curl.exe -X POST http://127.0.0.1:8000/ask `
+curl.exe -X POST http://127.0.0.1:8001/ask `
   -H "Content-Type: application/json" `
   -H "Authorization: Bearer YOUR_ATLAS_AUTH_TOKEN" `
   --data-raw '{"question":"What checks should I follow when an API returns an error?"}'
@@ -234,28 +310,22 @@ Optional filters:
 }
 ```
 
-## Tests and checks
+## Regenerate frontend API types
 
-Run backend tests:
-
-```powershell
-uv run pytest -q
-```
-
-Run backend lint:
-
-```powershell
-uv run ruff check src test
-```
-
-Run the frontend build:
-
-```powershell
-npm run build --prefix src/frontend
-```
-
-Regenerate frontend API types after changing FastAPI contracts:
+After changing FastAPI contracts:
 
 ```powershell
 npm run generate:api --prefix src/frontend
+```
+
+## Tests and checks
+
+The Day 13 command list above includes the focused tests, full backend suite,
+backend lint, frontend tests, and frontend build. The original short-form
+commands remain useful:
+
+```powershell
+uv run pytest -q
+uv run ruff check src test
+npm run build --prefix src/frontend
 ```
