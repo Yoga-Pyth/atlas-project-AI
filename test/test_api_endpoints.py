@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from atlas_project_ai.agent import AgentStreamEvent
 from atlas_project_ai.api.main import _configure_langsmith_destination, app, service
 from atlas_project_ai.api.schemas import (
+    AgentApprovalRequest,
     AgentDecision,
     AgentGraphEvent,
     AgentResponse,
@@ -128,14 +129,14 @@ def test_agent_stream_emits_trace_and_completion():
             thread_id,
             resume_from_checkpoint,
             resume_from_interrupt,
-            interrupt_before_tool,
+            approval,
         ):
             assert question == "A valid ticket description for agent."
             assert allowed_record_ids is None
             assert thread_id is None
             assert resume_from_checkpoint is False
             assert resume_from_interrupt is False
-            assert interrupt_before_tool is False
+            assert approval is None
             yield AgentStreamEvent(
                 "trace",
                 AgentDecision(
@@ -157,6 +158,17 @@ def test_agent_stream_emits_trace_and_completion():
                     status="completed",
                     step=1,
                     detail="Selected knowledge_search.",
+                ),
+            )
+            yield AgentStreamEvent(
+                "approval",
+                AgentApprovalRequest(
+                    thread_id="approval-test",
+                    action="external_write",
+                    target="ticket:1001",
+                    summary="Update ticket 1001.",
+                    reason="The Resolver proposed a consequential write.",
+                    payload={"target": "ticket:1001"},
                 ),
             )
             yield AgentStreamEvent(
@@ -186,6 +198,8 @@ def test_agent_stream_emits_trace_and_completion():
     assert '"thought":"Search the knowledge base."' in response.text
     assert 'event: graph\ndata: {' in response.text
     assert '"status":"completed"' in response.text
+    assert 'event: approval\ndata: {' in response.text
+    assert '"target":"ticket:1001"' in response.text
     assert 'event: done\ndata: {' in response.text
     assert '"status":"completed"' in response.text
 

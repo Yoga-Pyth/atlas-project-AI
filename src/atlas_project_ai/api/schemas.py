@@ -50,6 +50,7 @@ class AskRequest(BaseModel):
     interrupt: bool = False
     resume: bool = False
     resume_interrupt: bool = False
+    approval: bool | None = None
 
 
 class ClearMemoryRequest(BaseModel):
@@ -94,7 +95,18 @@ class AgentDecision(BaseModel):
 
 
 class AgentGraphEvent(BaseModel):
-    node: Literal["decide", "execute_tool", "retry_tool", "finalize"]
+    node: Literal[
+        "decide",
+        "execute_tool",
+        "retry_tool",
+        "finalize",
+        "supervisor",
+        "researcher",
+        "resolver",
+        "writer",
+        "approval_gate",
+        "external_write",
+    ]
     status: Literal[
         "started",
         "completed",
@@ -102,9 +114,21 @@ class AgentGraphEvent(BaseModel):
         "interrupted",
         "resumed",
         "retrying",
+        "awaiting_approval",
+        "approved",
+        "denied",
     ]
     step: int = Field(ge=0)
     detail: str
+
+
+class AgentApprovalRequest(BaseModel):
+    thread_id: str
+    action: str
+    target: str
+    summary: str
+    reason: str
+    payload: dict[str, object]
 
 
 class AgentResponse(BaseModel):
@@ -112,4 +136,11 @@ class AgentResponse(BaseModel):
     found: bool
     sources: list[SourceCitation] = Field(default_factory=list)
     decision_log: list[AgentDecision] = Field(default_factory=list)
-    status: Literal["completed", "budget_exhausted", "failed", "interrupted"]
+    status: Literal[
+        "completed",
+        "budget_exhausted",
+        "failed",
+        "interrupted",
+        "awaiting_approval",
+        "approval_denied",
+    ]

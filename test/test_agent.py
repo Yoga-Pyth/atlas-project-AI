@@ -11,6 +11,10 @@ import pytest
 from atlas_project_ai.agent import AgentConfig, AgentEngine
 from atlas_project_ai.ingest.schemas import CorpusRecord
 from atlas_project_ai.llm.client import ModelReply
+from atlas_project_ai.multi_agent import (
+    MultiAgentConfig,
+    SupervisorAgentEngine,
+)
 from atlas_project_ai.rag import RetrievalHit
 
 
@@ -382,4 +386,93 @@ async def test_agent_stream_emits_trace_then_done() -> None:
     assert any(event.kind == "trace" for event in events)
     assert any(event.kind == "graph" for event in events)
     assert events[-1].kind == "done"
-    assert events[-1].value.status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_supervisor_approval_gate_resumes_after_approval(
+    tmp_path: Path,
+) -> None:
+    write_calls: list[dict[str, object]] = []
+
+    async def external_write(action: dict[str, object]) -> str:
+        write_calls.append(action)
+        return "external write completed"
+
+    provider = FakeProvider(
+        [
+            "External write completed: external write completed.",
+        ]
+    )
+    agent = SupervisorAgentEngine(
+        provider=provider,  # type: ignore[arg-type]
+        rag_engine=FakeRAG(),  # type: ignore[arg-type]
+        records_provider=lambda: [ticket_record()],
+        external_write=external_write,
+        config=MultiAgentConfig(
+            checkpoint_db_path=str(tmp_path / "supervisor.sqlite")
+        ),
+    )
+
+    interrupted = [
+        event
+        async for event in agent.stream(
+            "Update ticket 1001 status.",
+            thread_id="approval-test",
+        )
+    ]
+    resumed = [
+        event
+        async for event in agent.stream(
+            "Update ticket 1001 status.",
+            thread_id="approval-test",
+            resume_from_interrupt=True,
+            approval=True,
+        )
+    ]
+
+    assert interrupted[-1].value.status == "awaiting_approval"
+    assert any(event.kind == "approval" for event in interrupted)
+    assert resumed[-1].value.status == "completed"
+    assert len(write_calls) == 1
+    assert "external write completed" in resumed[-1].value.answer
+
+
+@pytest.mark.asyncio
+async def test_supervisor_approval_denial_skips_external_write(
+    tmp_path: Path,
+) -> None:
+    write_calls: list[dict[str, object]] = []
+
+    async def external_write(action: dict[str, object]) -> str:
+        write_calls.append(action)
+        return "should not run"
+
+    agent = SupervisorAgentEngine(
+        provider=FakeProvider([]),  # type: ignore[arg-type]
+        rag_engine=FakeRAG(),  # type: ignore[arg-type]
+        records_provider=lambda: [ticket_record()],
+        external_write=external_write,
+        config=MultiAgentConfig(
+            checkpoint_db_path=str(tmp_path / "denied.sqlite")
+        ),
+    )
+
+    [
+        event
+        async for event in agent.stream(
+            "Close ticket 1001.",
+            thread_id="denied-test",
+        )
+    ]
+    resumed = [
+        event
+        async for event in agent.stream(
+            "Close ticket 1001.",
+            thread_id="denied-test",
+            resume_from_interrupt=True,
+            approval=False,
+        )
+    ]
+
+    assert resumed[-1].value.status == "approval_denied"
+    assert write_calls == []

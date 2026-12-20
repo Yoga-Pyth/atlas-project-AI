@@ -115,6 +115,32 @@ describe("Shared UI Components", () => {
     expect(screen.getByText(/Retrying the failed tool/)).toBeInTheDocument();
   });
 
+  it("renders an approval gate with approve and deny actions", () => {
+    const approve = vi.fn();
+    const deny = vi.fn();
+    render(
+      <MessageBubble
+        sender="assistant"
+        message="Approval required."
+        approvalRequest={{
+          thread_id: "approval-test",
+          action: "external_write",
+          target: "ticket:1001",
+          summary: "Update ticket 1001 status.",
+          reason: "The Resolver proposed a consequential write.",
+          payload: { target: "ticket:1001" },
+        }}
+        onApprove={approve}
+        onDeny={deny}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(approve).toHaveBeenCalledOnce();
+    expect(deny).toHaveBeenCalledOnce();
+  });
+
   it("shows a recoverable fallback when a child throws", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 

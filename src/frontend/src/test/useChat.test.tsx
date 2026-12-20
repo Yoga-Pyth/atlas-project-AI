@@ -105,6 +105,35 @@ describe("useChat", () => {
     expect(result.current.messages[2].graphEvents).toEqual([graphEvent]);
   });
 
+  it("resumes an approval gate with the selected decision", async () => {
+    const approvalRequest = {
+      thread_id: "approval-test",
+      action: "external_write",
+      target: "ticket:1001",
+      summary: "Update ticket 1001 status.",
+      reason: "The Resolver proposed a consequential write.",
+      payload: { target: "ticket:1001" },
+    };
+    mockedSendChatMessage.mockImplementation(
+      async (_text, { onApproval, approval }) => {
+        if (approval === undefined) {
+          onApproval?.(approvalRequest);
+        }
+      },
+    );
+    const { result } = renderHook(() => useChat(), { wrapper: createWrapper() });
+
+    await act(async () => {
+      await result.current.sendMessage("Update ticket 1001 status.");
+    });
+    act(() => {
+      result.current.respondToApproval(true);
+    });
+
+    await waitFor(() => expect(mockedSendChatMessage).toHaveBeenCalledTimes(2));
+    expect(mockedSendChatMessage.mock.calls[1][1].approval).toBe(true);
+  });
+
   it("shows optimistic state while sending", async () => {
     let resolveReply: (() => void) | undefined;
     mockedSendChatMessage.mockImplementation(

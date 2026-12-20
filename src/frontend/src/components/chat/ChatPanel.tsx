@@ -8,7 +8,17 @@ import { useChat } from "../../hooks/useChat";
 import { getHealth } from "../../services/api";
 
 export function ChatPanel() {
-  const { messages, isTyping, error, status, sendMessage, stopMessage, retryMessage, clearMessages } = useChat();
+  const {
+    messages,
+    isTyping,
+    error,
+    status,
+    sendMessage,
+    stopMessage,
+    retryMessage,
+    clearMessages,
+    respondToApproval,
+  } = useChat();
   const health = useQuery({
     queryKey: ["health"],
     queryFn: getHealth,
@@ -26,7 +36,12 @@ export function ChatPanel() {
           </div>
         }
       >
-        <MessageList messages={messages} isTyping={isTyping} />
+        <MessageList
+          messages={messages}
+          isTyping={isTyping}
+          onApprove={() => respondToApproval(true)}
+          onDeny={() => respondToApproval(false)}
+        />
         <p className="mt-2 text-sm text-gray-500" role="status" aria-live="polite">
           {isTyping ? status : health.isPending ? "Checking Atlas connection" : health.isError ? "Atlas API unavailable" : status}
         </p>

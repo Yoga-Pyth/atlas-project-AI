@@ -1,5 +1,6 @@
 import { API_BASE_URL, ApiError, createHttpError } from "./api";
 import type {
+  AgentApprovalRequest,
   AgentDecision,
   AgentGraphEvent,
   SourceCitation,
@@ -20,6 +21,8 @@ interface StreamCallbacks {
   onSources: (sources: SourceCitation[]) => void;
   onTrace?: (decision: AgentDecision) => void;
   onGraph?: (event: AgentGraphEvent) => void;
+  onApproval?: (request: AgentApprovalRequest) => void;
+  approval?: boolean;
 }
 
 export async function sendChatMessage(
@@ -32,6 +35,8 @@ export async function sendChatMessage(
     onSources,
     onTrace,
     onGraph,
+    onApproval,
+    approval,
   }: StreamCallbacks,
 ): Promise<void> {
   let response: Response;
@@ -45,6 +50,9 @@ export async function sendChatMessage(
       body: JSON.stringify({
         question: text,
         ...(conversationId ? { conversation_id: conversationId } : {}),
+        ...(approval !== undefined
+          ? { approval, resume_interrupt: true }
+          : {}),
       }),
       signal,
     });
@@ -120,6 +128,18 @@ export async function sendChatMessage(
             throw new Error("Invalid agent graph event");
           }
           onGraph?.(graphEvent);
+        } else if (event.type === "approval") {
+          const request = JSON.parse(event.data) as AgentApprovalRequest;
+          if (
+            typeof request.thread_id !== "string" ||
+            typeof request.action !== "string" ||
+            typeof request.target !== "string" ||
+            typeof request.summary !== "string" ||
+            typeof request.reason !== "string"
+          ) {
+            throw new Error("Invalid agent approval request");
+          }
+          onApproval?.(request);
         } else if (event.type === "done") {
           const payload = JSON.parse(event.data) as AskResponse;
           if (

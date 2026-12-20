@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { clearChatMemory, sendChatMessage } from "../services/chatService";
 import { ApiError } from "../services/api";
 import type {
+  AgentApprovalRequest,
   AgentDecision,
   AgentGraphEvent,
   ChatMessage,
@@ -52,15 +53,17 @@ export function useChat() {
   const queryClient = useQueryClient();
   const { token } = useAuth();
   const { mutateAsync, isPending, reset: resetMutation } = useMutation({
-    mutationFn: ({ text, signal, token, conversationId, onToken, onSources, onTrace, onGraph }: {
+    mutationFn: ({ text, signal, token, conversationId, approval, onToken, onSources, onTrace, onGraph, onApproval }: {
       text: string;
       signal: AbortSignal;
       token: string;
       conversationId: string;
+      approval?: boolean;
       onToken: (token: string) => void;
       onSources: (sources: SourceCitation[]) => void;
       onTrace: (decision: AgentDecision) => void;
       onGraph: (event: AgentGraphEvent) => void;
+      onApproval: (request: AgentApprovalRequest) => void;
     }) => sendChatMessage(text, {
       signal,
       token,
@@ -69,6 +72,8 @@ export function useChat() {
       onSources,
       onTrace,
       onGraph,
+      onApproval,
+      approval,
     }),
     retry: false,
   });
@@ -83,7 +88,11 @@ export function useChat() {
     };
   }, []);
 
-  const startMessage = useCallback(async (text: string, isRetry = false) => {
+  const startMessage = useCallback(async (
+    text: string,
+    isRetry = false,
+    approval?: boolean,
+  ) => {
     const trimmedText = text.trim();
     if (!trimmedText) {
       return;
@@ -121,6 +130,7 @@ export function useChat() {
         signal: controller.signal,
         token,
         conversationId: conversationIdRef.current,
+        approval,
         onToken: (token) => {
           if (!mountedRef.current || activeRequestRef.current !== requestId) {
             return;
@@ -175,6 +185,16 @@ export function useChat() {
                     event,
                   ],
                 }
+              : message,
+          ));
+        },
+        onApproval: (request) => {
+          if (!mountedRef.current || activeRequestRef.current !== requestId) {
+            return;
+          }
+          setMessages((current) => current.map((message) =>
+            message.id === assistantId
+              ? { ...message, approvalRequest: request }
               : message,
           ));
         },
@@ -249,6 +269,17 @@ export function useChat() {
     }
   }, [startMessage]);
 
+  const respondToApproval = useCallback((approved: boolean) => {
+    if (lastPromptRef.current) {
+      setMessages((current) => current.map((message) =>
+        message.approvalRequest
+          ? { ...message, approvalRequest: undefined }
+          : message,
+      ));
+      void startMessage(lastPromptRef.current, true, approved);
+    }
+  }, [startMessage]);
+
   const clearMessages = useCallback(async () => {
     activeRequestRef.current += 1;
     controllerRef.current?.abort();
@@ -285,6 +316,7 @@ export function useChat() {
     sendMessage,
     stopMessage,
     retryMessage,
+    respondToApproval,
     clearMessages,
   };
 }

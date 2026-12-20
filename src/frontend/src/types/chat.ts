@@ -43,6 +43,15 @@ export interface AgentGraphEvent {
   detail: string;
 }
 
+export interface AgentApprovalRequest {
+  thread_id: string;
+  action: string;
+  target: string;
+  summary: string;
+  reason: string;
+  payload: Record<string, unknown>;
+}
+
 export interface ChatMessage {
   id: string;
   role: ChatRole;
@@ -51,5 +60,6 @@ export interface ChatMessage {
   sources?: SourceCitation[];
   trace?: AgentDecision[];
   graphEvents?: AgentGraphEvent[];
+  approvalRequest?: AgentApprovalRequest;
 }
 

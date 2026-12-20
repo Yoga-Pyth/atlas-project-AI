@@ -15,7 +15,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from langchain_openai import ChatOpenAI
 
-from atlas_project_ai.agent import AgentEngine
 from atlas_project_ai.api.auth import require_bearer_token
 from atlas_project_ai.api.auth import router as auth_router
 from atlas_project_ai.api.schemas import (
@@ -33,6 +32,10 @@ from atlas_project_ai.ingest.pipeline import IngestionResult
 from atlas_project_ai.llm.providers import OpenAICompatibleProvider
 from atlas_project_ai.llm.service import Summarizer
 from atlas_project_ai.llm.telemetry import TelemetryStore
+from atlas_project_ai.multi_agent import (
+    MultiAgentConfig,
+    SupervisorAgentEngine,
+)
 from atlas_project_ai.rag import ChromaCorpusStore, RAGConfig, RAGEngine
 
 load_dotenv()
@@ -110,10 +113,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         model=chat_model,
     )
     app.state.agent_engine = (
-        AgentEngine(
+        SupervisorAgentEngine(
             provider=provider,
             rag_engine=app.state.rag_engine,
             records_provider=lambda: service.documents,
+            external_write=_external_write,
+            config=MultiAgentConfig(
+                checkpoint_db_path=os.getenv(
+                    "ATLAS_AGENT_CHECKPOINT_DB",
+                    "data/agent_checkpoints.sqlite",
+                )
+            ),
         )
         if provider is not None
         else None
@@ -374,7 +384,7 @@ async def agent_stream(payload: AskRequest, request: Request) -> StreamingRespon
                 thread_id=payload.conversation_id,
                 resume_from_checkpoint=payload.resume,
                 resume_from_interrupt=payload.resume_interrupt,
-                interrupt_before_tool=payload.interrupt,
+                approval=payload.approval,
             ):
                 if event.kind == "trace":
                     yield (
@@ -385,6 +395,12 @@ async def agent_stream(payload: AskRequest, request: Request) -> StreamingRespon
                 elif event.kind == "graph":
                     yield (
                         "event: graph\ndata: "
+                        + event.value.model_dump_json()
+                        + "\n\n"
+                    )
+                elif event.kind == "approval":
+                    yield (
+                        "event: approval\ndata: "
                         + event.value.model_dump_json()
                         + "\n\n"
                     )
@@ -416,6 +432,14 @@ async def agent_stream(payload: AskRequest, request: Request) -> StreamingRespon
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+async def _external_write(action: dict) -> str:
+    path = Path(os.getenv("ATLAS_EXTERNAL_WRITE_LOG", "data/external_writes.jsonl"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(action, sort_keys=True) + "\n")
+    return f"Wrote approved action to {path}"
 
 
 @app.post(

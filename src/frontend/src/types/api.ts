@@ -212,6 +212,8 @@ export interface components {
              * @default false
              */
             resume_interrupt: boolean;
+            /** Approval */
+            approval?: boolean | null;
         };
         /** AskResponse */
         AskResponse: {

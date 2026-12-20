@@ -3,6 +3,86 @@
 Atlas Copilot is an authenticated RAG application for support documents,
 tickets, and API records.
 
+## Day 16: Supervisor, Specialists & Approval Gates
+
+Day 16 converts Atlas Copilot into a supervisor-led team of specialists.
+The supervisor routes work over shared state to a Researcher, Resolver, and
+Writer. A human approval gate pauses before any consequential external write.
+
+### Specialist roles
+
+- **Researcher** searches the Atlas knowledge base and records evidence.
+- **Resolver** resolves ticket context and proposes consequential writes.
+- **Writer** creates the final grounded response.
+
+The supervisor routes work in order: Researcher -> Resolver -> approval gate
+when needed -> Writer -> finalize. Each specialist has a scoped role and only
+the tools needed for that role.
+
+### Approval gate
+
+The Resolver proposes an external write when a request contains a
+consequential action such as update, close, assign, create, send, or notify.
+The approval gate interrupts the graph and emits an approval request
+containing the action, target, summary, reason, and payload.
+
+The run remains checkpointed while it waits. Approving resumes the graph,
+executes the approved write, and routes to the Writer. Denying skips the write
+and returns an `approval_denied` response.
+
+Approved writes are appended to `data/external_writes.jsonl` by the API
+adapter. The adapter can be replaced by a real external service without
+changing the graph.
+
+### React approval UI
+
+The React client receives `approval` SSE events and renders:
+
+- Proposed action and target
+- Human-readable summary and reason
+- Approve and Deny buttons
+
+The selected decision resumes the same checkpointed conversation thread.
+
+### Commands used
+
+Run the focused backend tests:
+
+```powershell
+uv run pytest -q test/test_agent.py test/test_api_endpoints.py
+```
+
+Run the complete backend suite:
+
+```powershell
+uv run pytest -q
+```
+
+Run backend lint:
+
+```powershell
+uv run ruff check src test
+```
+
+Run the focused frontend tests:
+
+```powershell
+npm --prefix src/frontend exec vitest run `
+  src/test/chatService.test.ts `
+  src/test/useChat.test.tsx `
+  src/test/UI.test.tsx
+```
+
+Run the complete frontend build:
+
+```powershell
+npm run build --prefix src/frontend
+```
+
+The frontend build runs tests, TypeScript checks, the Vite production build,
+and the bundle-budget check.
+
+
 ## Day 15: LangGraph - Stateful, Resumable Agents
 
 Day 15 converts Atlas Copilot's hand-written ReAct loop into an explicit

@@ -1,5 +1,6 @@
 
 import type {
+  AgentApprovalRequest,
   AgentDecision,
   AgentGraphEvent,
   SourceCitation,
@@ -12,6 +13,9 @@ interface MessageBubbleProps {
   sources?: SourceCitation[];
   trace?: AgentDecision[];
   graphEvents?: AgentGraphEvent[];
+  approvalRequest?: AgentApprovalRequest;
+  onApprove?: () => void;
+  onDeny?: () => void;
 }
 
 function GraphProgress({ events }: { events: AgentGraphEvent[] }) {
@@ -31,6 +35,30 @@ function GraphProgress({ events }: { events: AgentGraphEvent[] }) {
         ))}
       </ol>
     </details>
+  );
+}
+
+function ApprovalGate({
+  request,
+  onApprove,
+  onDeny,
+}: {
+  request: AgentApprovalRequest;
+  onApprove?: () => void;
+  onDeny?: () => void;
+}) {
+  return (
+    <div className="mt-3 border-t border-gray-300 pt-2 text-xs">
+      <p className="font-semibold">Approval required</p>
+      <p>{request.summary}</p>
+      <p><strong>Action:</strong> {request.action}</p>
+      <p><strong>Target:</strong> {request.target}</p>
+      <p>{request.reason}</p>
+      <div className="mt-2 flex gap-2">
+        <button type="button" onClick={onApprove}>Approve</button>
+        <button type="button" onClick={onDeny}>Deny</button>
+      </div>
+    </div>
   );
 }
 
@@ -106,6 +134,9 @@ export function MessageBubble({
   sources = [],
   trace = [],
   graphEvents = [],
+  approvalRequest,
+  onApprove,
+  onDeny,
 }: MessageBubbleProps) {
   const isUser = sender === "user";
 
@@ -146,6 +177,13 @@ export function MessageBubble({
 
         <ReasoningTrace trace={trace} />
         <GraphProgress events={graphEvents} />
+        {approvalRequest && (
+          <ApprovalGate
+            request={approvalRequest}
+            onApprove={onApprove}
+            onDeny={onDeny}
+          />
+        )}
 
         {timestamp && (
           <span className="mt-2 block text-xs opacity-70">

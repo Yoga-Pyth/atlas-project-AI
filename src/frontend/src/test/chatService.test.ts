@@ -125,6 +125,38 @@ describe("sendChatMessage", () => {
     expect(events).toEqual([graphEvent]);
   });
 
+  it("streams approval requests and resumes with a decision", async () => {
+    const request = {
+      thread_id: "approval-test",
+      action: "external_write",
+      target: "ticket:1001",
+      summary: "Update ticket 1001 status.",
+      reason: "The Resolver proposed a consequential write.",
+      payload: { target: "ticket:1001" },
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      `event: approval\ndata: ${JSON.stringify(request)}\n\n`
+      + `event: done\ndata: ${JSON.stringify({
+        answer: "Approval required.",
+        found: false,
+        sources: [],
+        status: "awaiting_approval",
+      })}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    )));
+    const requests: unknown[] = [];
+
+    await sendChatMessage("Update ticket 1001 status.", {
+      signal: new AbortController().signal,
+      token: "test-token",
+      onToken: vi.fn(),
+      onSources: vi.fn(),
+      onApproval: (item) => requests.push(item),
+    });
+
+    expect(requests).toEqual([request]);
+  });
+
   it("uses API detail for typed 4xx and 5xx failures", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
       JSON.stringify({ detail: "LLM service is not configured." }),
