@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from langchain_openai import ChatOpenAI
 
+from atlas_project_ai.agent import AgentEngine
 from atlas_project_ai.api.auth import require_bearer_token
 from atlas_project_ai.api.auth import router as auth_router
 from atlas_project_ai.api.schemas import (
@@ -107,6 +108,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         provider=provider,
         config=RAGConfig(hybrid=True, rerank=True, rewrite=True),
         model=chat_model,
+    )
+    app.state.agent_engine = (
+        AgentEngine(
+            provider=provider,
+            rag_engine=app.state.rag_engine,
+            records_provider=lambda: service.documents,
+        )
+        if provider is not None
+        else None
     )
     allowed_record_ids = os.getenv("ATLAS_ALLOWED_RECORD_IDS")
     app.state.allowed_record_ids = (
@@ -309,6 +319,81 @@ async def ask_stream(payload: AskRequest, request: Request) -> StreamingResponse
                     {
                         "detail": (
                             "The grounded answer stream failed. "
+                            "Retry your message."
+                        )
+                    }
+                )
+                + "\n\n"
+            )
+
+    return StreamingResponse(
+        events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post(
+    "/agent/stream",
+    response_class=StreamingResponse,
+    responses={200: {"content": {"text/event-stream": {}}}},
+    tags=["chat"],
+    dependencies=[Depends(require_bearer_token)],
+)
+async def agent_stream(payload: AskRequest, request: Request) -> StreamingResponse:
+    agent_engine = getattr(request.app.state, "agent_engine", None)
+    if agent_engine is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Agent service is not available.",
+        )
+
+    if not service.documents:
+        try:
+            await service.ingest()
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=str(exc),
+            ) from exc
+
+    async def events():
+        try:
+            await asyncio.to_thread(
+                request.app.state.rag_engine.index,
+                service.documents,
+            )
+            allowed_record_ids = getattr(
+                request.app.state,
+                "allowed_record_ids",
+                None,
+            )
+            async for event in agent_engine.stream(
+                payload.question,
+                allowed_record_ids=allowed_record_ids,
+            ):
+                if event.kind == "trace":
+                    yield (
+                        "event: trace\ndata: "
+                        + event.value.model_dump_json()
+                        + "\n\n"
+                    )
+                else:
+                    yield (
+                        "event: done\ndata: "
+                        + event.value.model_dump_json()
+                        + "\n\n"
+                    )
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("The Atlas agent stream failed")
+            yield (
+                "event: error\ndata: "
+                + json.dumps(
+                    {
+                        "detail": (
+                            "The Atlas agent stream failed. "
                             "Retry your message."
                         )
                     }

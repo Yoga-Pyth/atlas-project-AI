@@ -10,11 +10,31 @@ export interface SourceCitation {
   url?: string | null;
 }
 
+export interface AgentDecision {
+  step: number;
+  thought: string;
+  action:
+    | "knowledge_search"
+    | "ticket_lookup"
+    | "calculator"
+    | "final"
+    | "error";
+  action_input: string;
+  observation: string;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  estimated_cost_usd: number;
+  termination_reason?: string | null;
+  answer?: string | null;
+}
+
 export interface ChatMessage {
   id: string;
   role: ChatRole;
   content: string;
   timestamp: string;
   sources?: SourceCitation[];
+  trace?: AgentDecision[];
 }
 

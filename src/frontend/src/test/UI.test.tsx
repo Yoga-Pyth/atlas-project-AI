@@ -73,6 +73,30 @@ describe("Shared UI Components", () => {
     expect(screen.getByText("Hello from Atlas")).toBeInTheDocument();
   });
 
+  it("renders the live agent decision trace", () => {
+    render(
+      <MessageBubble
+        sender="assistant"
+        message="The policy allows remote work."
+        trace={[{
+          step: 1,
+          thought: "Search the knowledge base.",
+          action: "knowledge_search",
+          action_input: "remote work",
+          observation: "A relevant policy was found.",
+          prompt_tokens: 10,
+          completion_tokens: 5,
+          total_tokens: 15,
+          estimated_cost_usd: 0.001,
+        }]}
+      />,
+    );
+
+    expect(screen.getByText("Agent decision trace (1)")).toBeInTheDocument();
+    expect(screen.getByText(/Search the knowledge base/)).toBeInTheDocument();
+    expect(screen.getByText(/A relevant policy was found/)).toBeInTheDocument();
+  });
+
   it("shows a recoverable fallback when a child throws", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 

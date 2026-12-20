@@ -67,3 +67,31 @@ class AskResponse(BaseModel):
     answer: str
     found: bool
     sources: list[SourceCitation] = Field(default_factory=list)
+
+
+class AgentDecision(BaseModel):
+    step: int = Field(ge=1)
+    thought: str
+    action: Literal[
+        "knowledge_search",
+        "ticket_lookup",
+        "calculator",
+        "final",
+        "error",
+    ]
+    action_input: str
+    observation: str
+    prompt_tokens: int = Field(ge=0)
+    completion_tokens: int = Field(ge=0)
+    total_tokens: int = Field(ge=0)
+    estimated_cost_usd: float = Field(ge=0)
+    termination_reason: str | None = None
+    answer: str | None = None
+
+
+class AgentResponse(BaseModel):
+    answer: str
+    found: bool
+    sources: list[SourceCitation] = Field(default_factory=list)
+    decision_log: list[AgentDecision] = Field(default_factory=list)
+    status: Literal["completed", "budget_exhausted", "failed"]

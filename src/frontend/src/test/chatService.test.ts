@@ -53,6 +53,46 @@ describe("sendChatMessage", () => {
     );
   });
 
+  it("streams agent decisions before the final answer", async () => {
+    const decision = {
+      step: 1,
+      thought: "Search the knowledge base.",
+      action: "knowledge_search",
+      action_input: "remote work",
+      observation: "A relevant policy was found.",
+      prompt_tokens: 10,
+      completion_tokens: 5,
+      total_tokens: 15,
+      estimated_cost_usd: 0.001,
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      `event: trace\ndata: ${JSON.stringify(decision)}\n\n`
+      + `event: done\ndata: ${JSON.stringify({
+        answer: "Remote work is allowed [1].",
+        found: true,
+        sources: [],
+        decision_log: [decision],
+        status: "completed",
+      })}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    )));
+    const traces: unknown[] = [];
+
+    await sendChatMessage("How does remote work work?", {
+      signal: new AbortController().signal,
+      token: "test-token",
+      onToken: vi.fn(),
+      onSources: vi.fn(),
+      onTrace: (item) => traces.push(item),
+    });
+
+    expect(traces).toEqual([decision]);
+    expect(vi.mocked(fetch)).toHaveBeenCalledWith(
+      expect.stringContaining("/agent/stream"),
+      expect.any(Object),
+    );
+  });
+
   it("uses API detail for typed 4xx and 5xx failures", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
       JSON.stringify({ detail: "LLM service is not configured." }),

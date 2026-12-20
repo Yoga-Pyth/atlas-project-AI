@@ -23,6 +23,7 @@ export function MessageList({ messages, isTyping }: MessageListProps) {
           message={message.content}
           timestamp={message.timestamp}
           sources={message.sources}
+          trace={message.trace}
         />
       ))}
       {isTyping && <TypingIndicator />}

@@ -3,7 +3,9 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
+from atlas_project_ai.agent import AgentStreamEvent
 from atlas_project_ai.api.main import _configure_langsmith_destination, app, service
+from atlas_project_ai.api.schemas import AgentDecision, AgentResponse
 
 AUTH_HEADERS = {"Authorization": "Bearer test-atlas-token"}
 
@@ -112,6 +114,54 @@ def test_chat_stream_emits_tokens_and_completion():
     assert 'event: done\ndata: ""' in response.text
 
 
+def test_agent_stream_emits_trace_and_completion():
+    class FakeAgent:
+        async def stream(self, question, *, allowed_record_ids):
+            assert question == "A valid ticket description for agent."
+            assert allowed_record_ids is None
+            yield AgentStreamEvent(
+                "trace",
+                AgentDecision(
+                    step=1,
+                    thought="Search the knowledge base.",
+                    action="knowledge_search",
+                    action_input="ticket",
+                    observation="A relevant document was found.",
+                    prompt_tokens=10,
+                    completion_tokens=10,
+                    total_tokens=20,
+                    estimated_cost_usd=0.001,
+                ),
+            )
+            yield AgentStreamEvent(
+                "done",
+                AgentResponse(
+                    answer="The agent completed.",
+                    found=True,
+                    decision_log=[],
+                    status="completed",
+                ),
+            )
+
+    with TestClient(app, headers=AUTH_HEADERS) as client:
+        app.state.agent_engine = FakeAgent()
+        app.state.rag_engine = type(
+            "FakeRAG",
+            (),
+            {"index": lambda self, records: None},
+        )()
+        response = client.post(
+            "/agent/stream",
+            json={"question": "A valid ticket description for agent."},
+        )
+
+    assert response.status_code == 200
+    assert 'event: trace\ndata: {' in response.text
+    assert '"thought":"Search the knowledge base."' in response.text
+    assert 'event: done\ndata: {' in response.text
+    assert '"status":"completed"' in response.text
+
+
 def test_chat_stream_preserves_partial_answer_on_failure():
     class FailingSummarizer:
         async def stream_answer(self, text):
@@ -143,6 +193,7 @@ def test_openapi_schema_is_published():
     assert "/ingest" in schema["paths"]
     assert "/documents" in schema["paths"]
     assert "/ask" in schema["paths"]
+    assert "/agent/stream" in schema["paths"]
     assert "/auth/validate" in schema["paths"]
     assert "/chat/stream" in schema["paths"]
     assert schema["components"]["securitySchemes"]["HTTPBearer"] == {

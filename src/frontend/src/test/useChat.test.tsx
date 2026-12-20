@@ -43,6 +43,7 @@ describe("useChat", () => {
     mockedSendChatMessage.mockImplementation(async (_text, { onToken }) => {
       onToken("The login issue is summarized.");
     });
+
     const { result } = renderHook(() => useChat(), { wrapper: createWrapper() });
 
     await act(async () => {
@@ -55,6 +56,32 @@ describe("useChat", () => {
     expect(result.current.messages[2].content).toBe(
       "The login issue is summarized.",
     );
+  });
+
+  it("adds live agent decisions to the assistant message", async () => {
+    const decision = {
+      step: 1,
+      thought: "Search the knowledge base.",
+      action: "knowledge_search" as const,
+      action_input: "remote work",
+      observation: "A policy was found.",
+      prompt_tokens: 10,
+      completion_tokens: 5,
+      total_tokens: 15,
+      estimated_cost_usd: 0.001,
+    };
+    mockedSendChatMessage.mockImplementation(
+      async (_text, { onTrace }) => {
+        onTrace?.(decision);
+      },
+    );
+    const { result } = renderHook(() => useChat(), { wrapper: createWrapper() });
+
+    await act(async () => {
+      await result.current.sendMessage("How does remote work work?");
+    });
+
+    expect(result.current.messages[2].trace).toEqual([decision]);
   });
 
   it("shows optimistic state while sending", async () => {

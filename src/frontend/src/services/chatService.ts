@@ -1,10 +1,11 @@
 import { API_BASE_URL, ApiError, createHttpError } from "./api";
-import type { SourceCitation } from "../types/chat";
+import type { AgentDecision, SourceCitation } from "../types/chat";
 
 interface AskResponse {
   answer: string;
   found: boolean;
   sources: SourceCitation[];
+  decision_log?: AgentDecision[];
 }
 
 interface StreamCallbacks {
@@ -13,6 +14,7 @@ interface StreamCallbacks {
   conversationId?: string;
   onToken: (token: string) => void;
   onSources: (sources: SourceCitation[]) => void;
+  onTrace?: (decision: AgentDecision) => void;
 }
 
 export async function sendChatMessage(
@@ -23,11 +25,12 @@ export async function sendChatMessage(
     conversationId,
     onToken,
     onSources,
+    onTrace,
   }: StreamCallbacks,
 ): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}/ask/stream`, {
+    response = await fetch(`${API_BASE_URL}/agent/stream`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -89,6 +92,17 @@ export async function sendChatMessage(
         if (event.type === "token") {
           answer += JSON.parse(event.data) as string;
           onToken(answer);
+        } else if (event.type === "trace") {
+          const decision = JSON.parse(event.data) as AgentDecision;
+          if (
+            typeof decision.step !== "number" ||
+            typeof decision.thought !== "string" ||
+            typeof decision.action !== "string" ||
+            typeof decision.observation !== "string"
+          ) {
+            throw new Error("Invalid agent trace");
+          }
+          onTrace?.(decision);
         } else if (event.type === "done") {
           const payload = JSON.parse(event.data) as AskResponse;
           if (

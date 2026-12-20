@@ -3,7 +3,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { clearChatMemory, sendChatMessage } from "../services/chatService";
 import { ApiError } from "../services/api";
-import type { ChatMessage, SourceCitation } from "../types/chat";
+import type {
+  AgentDecision,
+  ChatMessage,
+  SourceCitation,
+} from "../types/chat";
 import { useAuth } from "../auth/AuthProvider";
 
 function createMessage(
@@ -47,19 +51,21 @@ export function useChat() {
   const queryClient = useQueryClient();
   const { token } = useAuth();
   const { mutateAsync, isPending, reset: resetMutation } = useMutation({
-    mutationFn: ({ text, signal, token, conversationId, onToken, onSources }: {
+    mutationFn: ({ text, signal, token, conversationId, onToken, onSources, onTrace }: {
       text: string;
       signal: AbortSignal;
       token: string;
       conversationId: string;
       onToken: (token: string) => void;
       onSources: (sources: SourceCitation[]) => void;
+      onTrace: (decision: AgentDecision) => void;
     }) => sendChatMessage(text, {
       signal,
       token,
       conversationId,
       onToken,
       onSources,
+      onTrace,
     }),
     retry: false,
   });
@@ -137,6 +143,19 @@ export function useChat() {
           setMessages((current) => current.map((message) =>
             message.id === assistantId
               ? { ...message, sources }
+              : message,
+          ));
+        },
+        onTrace: (decision) => {
+          if (!mountedRef.current || activeRequestRef.current !== requestId) {
+            return;
+          }
+          setMessages((current) => current.map((message) =>
+            message.id === assistantId
+              ? {
+                  ...message,
+                  trace: [...(message.trace ?? []), decision],
+                }
               : message,
           ));
         },
