@@ -5,7 +5,11 @@ from fastapi.testclient import TestClient
 
 from atlas_project_ai.agent import AgentStreamEvent
 from atlas_project_ai.api.main import _configure_langsmith_destination, app, service
-from atlas_project_ai.api.schemas import AgentDecision, AgentResponse
+from atlas_project_ai.api.schemas import (
+    AgentDecision,
+    AgentGraphEvent,
+    AgentResponse,
+)
 
 AUTH_HEADERS = {"Authorization": "Bearer test-atlas-token"}
 
@@ -116,9 +120,22 @@ def test_chat_stream_emits_tokens_and_completion():
 
 def test_agent_stream_emits_trace_and_completion():
     class FakeAgent:
-        async def stream(self, question, *, allowed_record_ids):
+        async def stream(
+            self,
+            question,
+            *,
+            allowed_record_ids,
+            thread_id,
+            resume_from_checkpoint,
+            resume_from_interrupt,
+            interrupt_before_tool,
+        ):
             assert question == "A valid ticket description for agent."
             assert allowed_record_ids is None
+            assert thread_id is None
+            assert resume_from_checkpoint is False
+            assert resume_from_interrupt is False
+            assert interrupt_before_tool is False
             yield AgentStreamEvent(
                 "trace",
                 AgentDecision(
@@ -131,6 +148,15 @@ def test_agent_stream_emits_trace_and_completion():
                     completion_tokens=10,
                     total_tokens=20,
                     estimated_cost_usd=0.001,
+                ),
+            )
+            yield AgentStreamEvent(
+                "graph",
+                AgentGraphEvent(
+                    node="decide",
+                    status="completed",
+                    step=1,
+                    detail="Selected knowledge_search.",
                 ),
             )
             yield AgentStreamEvent(
@@ -158,6 +184,8 @@ def test_agent_stream_emits_trace_and_completion():
     assert response.status_code == 200
     assert 'event: trace\ndata: {' in response.text
     assert '"thought":"Search the knowledge base."' in response.text
+    assert 'event: graph\ndata: {' in response.text
+    assert '"status":"completed"' in response.text
     assert 'event: done\ndata: {' in response.text
     assert '"status":"completed"' in response.text
 

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from pathlib import Path
+
 import httpx
 import pytest
 
@@ -78,11 +81,15 @@ def engine(
     config: AgentConfig | None = None,
 ) -> tuple[AgentEngine, FakeProvider]:
     provider = FakeProvider(responses, tokens=tokens)
+    resolved_config = replace(
+        config or AgentConfig(),
+        checkpoint_db_path=":memory:",
+    )
     agent = AgentEngine(
         provider=provider,  # type: ignore[arg-type]
         rag_engine=FakeRAG(),  # type: ignore[arg-type]
         records_provider=lambda: [ticket_record()],
-        config=config,
+        config=resolved_config,
     )
     return agent, provider
 
@@ -163,14 +170,111 @@ async def test_agent_logs_tool_http_failure() -> None:
         provider=provider,  # type: ignore[arg-type]
         rag_engine=FailingRAG(),  # type: ignore[arg-type]
         records_provider=lambda: [ticket_record()],
+        config=AgentConfig(checkpoint_db_path=":memory:"),
+    )
+
+    response = await agent.run("What is remote work?")
+
+    assert response.status == "failed"
+    assert response.decision_log[0].observation == (
+        "Tool error: knowledge service unavailable"
+    )
+
+
+@pytest.mark.asyncio
+async def test_agent_retries_failed_tool_step() -> None:
+    class FailOnceRAG(FakeRAG):
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def retrieve(
+            self,
+            question: str,
+            *,
+            allowed_record_ids: set[str] | None = None,
+        ) -> tuple[list[RetrievalHit], str]:
+            self.calls += 1
+            if self.calls == 1:
+                raise httpx.ConnectError("temporary knowledge failure")
+            return await super().retrieve(
+                question,
+                allowed_record_ids=allowed_record_ids,
+            )
+
+    provider = FakeProvider(
+        [
+            '{"thought":"Search the policy.","action":"knowledge_search",'
+            '"action_input":"remote work","answer":""}',
+            '{"thought":"Use the policy.","action":"final","action_input":"",'
+            '"answer":"Remote work is allowed [1]."}',
+        ]
+    )
+    rag = FailOnceRAG()
+    agent = AgentEngine(
+        provider=provider,  # type: ignore[arg-type]
+        rag_engine=rag,  # type: ignore[arg-type]
+        records_provider=lambda: [ticket_record()],
+        config=AgentConfig(
+            max_tool_retries=1,
+            checkpoint_db_path=":memory:",
+        ),
     )
 
     response = await agent.run("What is remote work?")
 
     assert response.status == "completed"
-    assert response.decision_log[0].observation == (
-        "Tool error: knowledge service unavailable"
+    assert rag.calls == 2
+    assert response.decision_log[0].retry_count == 1
+    assert "Remote work is allowed" in response.decision_log[0].observation
+
+
+@pytest.mark.asyncio
+async def test_agent_resumes_from_sqlite_checkpoint(
+    tmp_path: Path,
+) -> None:
+    checkpoint_path = tmp_path / "agent.sqlite"
+    config = AgentConfig(
+        checkpoint_db_path=str(checkpoint_path),
     )
+    provider = FakeProvider(
+        [
+            '{"thought":"Search the policy.","action":"knowledge_search",'
+            '"action_input":"remote work","answer":""}',
+            '{"thought":"Finish.","action":"final","action_input":"",'
+            '"answer":"Remote work is allowed [1]."}',
+        ]
+    )
+    agent = AgentEngine(
+        provider=provider,  # type: ignore[arg-type]
+        rag_engine=FakeRAG(),  # type: ignore[arg-type]
+        records_provider=lambda: [ticket_record()],
+        config=config,
+    )
+
+    interrupted_events = [
+        event
+        async for event in agent.stream(
+            "What is remote work?",
+            thread_id="resume-test",
+            interrupt_before_tool=True,
+        )
+    ]
+    resumed_events = [
+        event
+        async for event in agent.stream(
+            "What is remote work?",
+            thread_id="resume-test",
+            resume_from_interrupt=True,
+        )
+    ]
+
+    assert interrupted_events[-1].value.status == "interrupted"
+    assert resumed_events[-1].value.status == "completed"
+    assert [decision.action for decision in resumed_events[-1].value.decision_log] == [
+        "knowledge_search",
+        "final",
+    ]
+    assert checkpoint_path.exists()
 
 
 @pytest.mark.asyncio
@@ -275,6 +379,7 @@ async def test_agent_stream_emits_trace_then_done() -> None:
         async for event in agent.stream("Complete this request.")
     ]
 
-    assert events[0].kind == "trace"
+    assert any(event.kind == "trace" for event in events)
+    assert any(event.kind == "graph" for event in events)
     assert events[-1].kind == "done"
     assert events[-1].value.status == "completed"

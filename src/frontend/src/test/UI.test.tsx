@@ -97,6 +97,24 @@ describe("Shared UI Components", () => {
     expect(screen.getByText(/A relevant policy was found/)).toBeInTheDocument();
   });
 
+  it("renders live graph progress", () => {
+    render(
+      <MessageBubble
+        sender="assistant"
+        message="The tool is retrying."
+        graphEvents={[{
+          node: "execute_tool",
+          status: "retrying",
+          step: 1,
+          detail: "Retrying the failed tool.",
+        }]}
+      />,
+    );
+
+    expect(screen.getByText("Agent progress (1)")).toBeInTheDocument();
+    expect(screen.getByText(/Retrying the failed tool/)).toBeInTheDocument();
+  });
+
   it("shows a recoverable fallback when a child throws", () => {
     const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 

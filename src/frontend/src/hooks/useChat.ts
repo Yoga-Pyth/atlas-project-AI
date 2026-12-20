@@ -5,6 +5,7 @@ import { clearChatMemory, sendChatMessage } from "../services/chatService";
 import { ApiError } from "../services/api";
 import type {
   AgentDecision,
+  AgentGraphEvent,
   ChatMessage,
   SourceCitation,
 } from "../types/chat";
@@ -51,7 +52,7 @@ export function useChat() {
   const queryClient = useQueryClient();
   const { token } = useAuth();
   const { mutateAsync, isPending, reset: resetMutation } = useMutation({
-    mutationFn: ({ text, signal, token, conversationId, onToken, onSources, onTrace }: {
+    mutationFn: ({ text, signal, token, conversationId, onToken, onSources, onTrace, onGraph }: {
       text: string;
       signal: AbortSignal;
       token: string;
@@ -59,6 +60,7 @@ export function useChat() {
       onToken: (token: string) => void;
       onSources: (sources: SourceCitation[]) => void;
       onTrace: (decision: AgentDecision) => void;
+      onGraph: (event: AgentGraphEvent) => void;
     }) => sendChatMessage(text, {
       signal,
       token,
@@ -66,6 +68,7 @@ export function useChat() {
       onToken,
       onSources,
       onTrace,
+      onGraph,
     }),
     retry: false,
   });
@@ -155,6 +158,22 @@ export function useChat() {
               ? {
                   ...message,
                   trace: [...(message.trace ?? []), decision],
+                }
+              : message,
+          ));
+        },
+        onGraph: (event) => {
+          if (!mountedRef.current || activeRequestRef.current !== requestId) {
+            return;
+          }
+          setMessages((current) => current.map((message) =>
+            message.id === assistantId
+              ? {
+                  ...message,
+                  graphEvents: [
+                    ...(message.graphEvents ?? []),
+                    event,
+                  ],
                 }
               : message,
           ));

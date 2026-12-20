@@ -84,6 +84,27 @@ describe("useChat", () => {
     expect(result.current.messages[2].trace).toEqual([decision]);
   });
 
+  it("adds live graph progress to the assistant message", async () => {
+    const graphEvent = {
+      node: "execute_tool" as const,
+      status: "retrying" as const,
+      step: 1,
+      detail: "Retrying the failed tool.",
+    };
+    mockedSendChatMessage.mockImplementation(
+      async (_text, { onGraph }) => {
+        onGraph?.(graphEvent);
+      },
+    );
+    const { result } = renderHook(() => useChat(), { wrapper: createWrapper() });
+
+    await act(async () => {
+      await result.current.sendMessage("Run the graph.");
+    });
+
+    expect(result.current.messages[2].graphEvents).toEqual([graphEvent]);
+  });
+
   it("shows optimistic state while sending", async () => {
     let resolveReply: (() => void) | undefined;
     mockedSendChatMessage.mockImplementation(

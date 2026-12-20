@@ -3,6 +3,107 @@
 Atlas Copilot is an authenticated RAG application for support documents,
 tickets, and API records.
 
+## Day 15: LangGraph - Stateful, Resumable Agents
+
+Day 15 converts Atlas Copilot's hand-written ReAct loop into an explicit
+LangGraph state machine. Atlas Agent v2 is inspectable, checkpointed, and
+resumable.
+
+The graph has explicit state, nodes, and conditional edges:
+
+- `decide` requests the next model decision.
+- `execute_tool` runs one of the three Atlas tools.
+- `retry_tool` retries a failed tool step.
+- `finalize` creates the final response.
+
+### State and checkpoints
+
+The graph state stores the question, allowed record IDs, current step,
+decision log, seen actions, token and cost totals, knowledge hits, tool retry
+state, interrupt state, and final response.
+
+The checkpointer uses `langgraph-checkpoint-sqlite`, so checkpoints are written
+to `data/agent_checkpoints.sqlite` and survive a process restart. The
+`thread_id` is the conversation ID used by the API.
+
+### Retry and resumability
+
+A failed tool step follows a conditional retry branch. The graph retries once
+by default, then terminates with a failed decision if the tool still fails.
+
+A run can be interrupted before tool execution and resumed from the last
+SQLite checkpoint. The API accepts `interrupt`, `resume`, and
+`resume_interrupt` request flags:
+
+- `interrupt=true` pauses before the first tool call.
+- `resume=true` resumes from the persisted checkpoint.
+- `resume_interrupt=true` resumes a pending interrupt.
+
+### Graph event streaming
+
+`POST /agent/stream` sends:
+
+- `graph` events for node start, completion, failure, retry, interruption,
+  and resume.
+- `trace` events for each completed agent decision.
+- `done` for the final response or interrupted run.
+
+The React client stores graph events on the assistant message and renders an
+expandable `Agent progress` section. The existing `Agent decision trace`
+section continues to show concise decisions and observations.
+
+### Commands used
+
+Install the LangGraph and SQLite checkpoint dependencies:
+
+```powershell
+uv add langgraph langgraph-checkpoint-sqlite
+```
+
+Run the focused backend tests:
+
+```powershell
+uv run pytest -q test/test_agent.py test/test_api_endpoints.py
+```
+
+Run the complete backend suite:
+
+```powershell
+uv run pytest -q
+```
+
+Run backend lint:
+
+```powershell
+uv run ruff check src test
+```
+
+Build the Python package:
+
+```powershell
+uv build
+```
+
+Do not use `uv run build`; `build` is not a project script or executable.
+
+Run the focused frontend tests:
+
+```powershell
+npm --prefix src/frontend exec vitest run `
+  src/test/chatService.test.ts `
+  src/test/useChat.test.tsx `
+  src/test/UI.test.tsx
+```
+
+Run the complete frontend build:
+
+```powershell
+npm run build --prefix src/frontend
+```
+
+The frontend build runs tests, TypeScript checks, the Vite production build,
+and the bundle-budget check.
+
 
 
 Day 14 introduces the first real agent in Atlas Copilot. Until now, Atlas

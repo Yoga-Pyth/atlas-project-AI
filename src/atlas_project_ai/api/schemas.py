@@ -47,6 +47,9 @@ class AskRequest(BaseModel):
     record_type: Literal["document", "ticket", "api_record"] | None = None
     source: str | None = Field(default=None, max_length=500)
     conversation_id: str | None = Field(default=None, max_length=128)
+    interrupt: bool = False
+    resume: bool = False
+    resume_interrupt: bool = False
 
 
 class ClearMemoryRequest(BaseModel):
@@ -87,6 +90,21 @@ class AgentDecision(BaseModel):
     estimated_cost_usd: float = Field(ge=0)
     termination_reason: str | None = None
     answer: str | None = None
+    retry_count: int = Field(default=0, ge=0)
+
+
+class AgentGraphEvent(BaseModel):
+    node: Literal["decide", "execute_tool", "retry_tool", "finalize"]
+    status: Literal[
+        "started",
+        "completed",
+        "failed",
+        "interrupted",
+        "resumed",
+        "retrying",
+    ]
+    step: int = Field(ge=0)
+    detail: str
 
 
 class AgentResponse(BaseModel):
@@ -94,4 +112,4 @@ class AgentResponse(BaseModel):
     found: bool
     sources: list[SourceCitation] = Field(default_factory=list)
     decision_log: list[AgentDecision] = Field(default_factory=list)
-    status: Literal["completed", "budget_exhausted", "failed"]
+    status: Literal["completed", "budget_exhausted", "failed", "interrupted"]

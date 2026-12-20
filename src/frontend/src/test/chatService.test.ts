@@ -77,6 +77,7 @@ describe("sendChatMessage", () => {
       { headers: { "Content-Type": "text/event-stream" } },
     )));
     const traces: unknown[] = [];
+    const graphEvents: unknown[] = [];
 
     await sendChatMessage("How does remote work work?", {
       signal: new AbortController().signal,
@@ -84,6 +85,7 @@ describe("sendChatMessage", () => {
       onToken: vi.fn(),
       onSources: vi.fn(),
       onTrace: (item) => traces.push(item),
+      onGraph: (item) => graphEvents.push(item),
     });
 
     expect(traces).toEqual([decision]);
@@ -91,6 +93,36 @@ describe("sendChatMessage", () => {
       expect.stringContaining("/agent/stream"),
       expect.any(Object),
     );
+  });
+
+  it("streams graph progress events", async () => {
+    const graphEvent = {
+      node: "execute_tool",
+      status: "retrying",
+      step: 1,
+      detail: "Retrying the failed tool.",
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      `event: graph\ndata: ${JSON.stringify(graphEvent)}\n\n`
+      + `event: done\ndata: ${JSON.stringify({
+        answer: "Done.",
+        found: true,
+        sources: [],
+        status: "completed",
+      })}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    )));
+    const events: unknown[] = [];
+
+    await sendChatMessage("Run the graph.", {
+      signal: new AbortController().signal,
+      token: "test-token",
+      onToken: vi.fn(),
+      onSources: vi.fn(),
+      onGraph: (item) => events.push(item),
+    });
+
+    expect(events).toEqual([graphEvent]);
   });
 
   it("uses API detail for typed 4xx and 5xx failures", async () => {

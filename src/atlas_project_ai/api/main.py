@@ -371,10 +371,20 @@ async def agent_stream(payload: AskRequest, request: Request) -> StreamingRespon
             async for event in agent_engine.stream(
                 payload.question,
                 allowed_record_ids=allowed_record_ids,
+                thread_id=payload.conversation_id,
+                resume_from_checkpoint=payload.resume,
+                resume_from_interrupt=payload.resume_interrupt,
+                interrupt_before_tool=payload.interrupt,
             ):
                 if event.kind == "trace":
                     yield (
                         "event: trace\ndata: "
+                        + event.value.model_dump_json()
+                        + "\n\n"
+                    )
+                elif event.kind == "graph":
+                    yield (
+                        "event: graph\ndata: "
                         + event.value.model_dump_json()
                         + "\n\n"
                     )

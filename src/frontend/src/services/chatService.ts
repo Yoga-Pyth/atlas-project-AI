@@ -1,5 +1,9 @@
 import { API_BASE_URL, ApiError, createHttpError } from "./api";
-import type { AgentDecision, SourceCitation } from "../types/chat";
+import type {
+  AgentDecision,
+  AgentGraphEvent,
+  SourceCitation,
+} from "../types/chat";
 
 interface AskResponse {
   answer: string;
@@ -15,6 +19,7 @@ interface StreamCallbacks {
   onToken: (token: string) => void;
   onSources: (sources: SourceCitation[]) => void;
   onTrace?: (decision: AgentDecision) => void;
+  onGraph?: (event: AgentGraphEvent) => void;
 }
 
 export async function sendChatMessage(
@@ -26,6 +31,7 @@ export async function sendChatMessage(
     onToken,
     onSources,
     onTrace,
+    onGraph,
   }: StreamCallbacks,
 ): Promise<void> {
   let response: Response;
@@ -103,6 +109,17 @@ export async function sendChatMessage(
             throw new Error("Invalid agent trace");
           }
           onTrace?.(decision);
+        } else if (event.type === "graph") {
+          const graphEvent = JSON.parse(event.data) as AgentGraphEvent;
+          if (
+            typeof graphEvent.node !== "string" ||
+            typeof graphEvent.status !== "string" ||
+            typeof graphEvent.step !== "number" ||
+            typeof graphEvent.detail !== "string"
+          ) {
+            throw new Error("Invalid agent graph event");
+          }
+          onGraph?.(graphEvent);
         } else if (event.type === "done") {
           const payload = JSON.parse(event.data) as AskResponse;
           if (

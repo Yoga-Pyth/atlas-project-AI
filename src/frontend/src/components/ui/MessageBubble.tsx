@@ -1,5 +1,9 @@
 
-import type { AgentDecision, SourceCitation } from "../../types/chat";
+import type {
+  AgentDecision,
+  AgentGraphEvent,
+  SourceCitation,
+} from "../../types/chat";
 
 interface MessageBubbleProps {
   message: string;
@@ -7,6 +11,27 @@ interface MessageBubbleProps {
   timestamp?: string;
   sources?: SourceCitation[];
   trace?: AgentDecision[];
+  graphEvents?: AgentGraphEvent[];
+}
+
+function GraphProgress({ events }: { events: AgentGraphEvent[] }) {
+  if (events.length === 0) {
+    return null;
+  }
+  return (
+    <details className="mt-3 border-t border-gray-300 pt-2 text-xs">
+      <summary className="cursor-pointer font-semibold">
+        Agent progress ({events.length})
+      </summary>
+      <ol className="mt-2 space-y-2">
+        {events.map((event, index) => (
+          <li key={`${event.node}-${event.step}-${index}`}>
+            <strong>{event.node}</strong>: {event.status} - {event.detail}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
 }
 
 function sourceHref(source: SourceCitation): string {
@@ -80,6 +105,7 @@ export function MessageBubble({
   timestamp,
   sources = [],
   trace = [],
+  graphEvents = [],
 }: MessageBubbleProps) {
   const isUser = sender === "user";
 
@@ -119,6 +145,7 @@ export function MessageBubble({
         )}
 
         <ReasoningTrace trace={trace} />
+        <GraphProgress events={graphEvents} />
 
         {timestamp && (
           <span className="mt-2 block text-xs opacity-70">

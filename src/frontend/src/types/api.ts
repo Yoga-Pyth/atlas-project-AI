@@ -197,6 +197,21 @@ export interface components {
             source?: string | null;
             /** Conversation Id */
             conversation_id?: string | null;
+            /**
+             * Interrupt
+             * @default false
+             */
+            interrupt: boolean;
+            /**
+             * Resume
+             * @default false
+             */
+            resume: boolean;
+            /**
+             * Resume Interrupt
+             * @default false
+             */
+            resume_interrupt: boolean;
         };
         /** AskResponse */
         AskResponse: {

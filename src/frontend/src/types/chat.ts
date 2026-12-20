@@ -27,6 +27,20 @@ export interface AgentDecision {
   estimated_cost_usd: number;
   termination_reason?: string | null;
   answer?: string | null;
+  retry_count?: number;
+}
+
+export interface AgentGraphEvent {
+  node: "decide" | "execute_tool" | "retry_tool" | "finalize";
+  status:
+    | "started"
+    | "completed"
+    | "failed"
+    | "interrupted"
+    | "resumed"
+    | "retrying";
+  step: number;
+  detail: string;
 }
 
 export interface ChatMessage {
@@ -36,5 +50,6 @@ export interface ChatMessage {
   timestamp: string;
   sources?: SourceCitation[];
   trace?: AgentDecision[];
+  graphEvents?: AgentGraphEvent[];
 }
 
