@@ -32,6 +32,11 @@ from atlas_project_ai.ingest.pipeline import IngestionResult
 from atlas_project_ai.llm.providers import OpenAICompatibleProvider
 from atlas_project_ai.llm.service import Summarizer
 from atlas_project_ai.llm.telemetry import TelemetryStore
+from atlas_project_ai.mcp_server import (
+    TOOL_SCOPES,
+    AtlasMCPClient,
+    create_atlas_mcp_server,
+)
 from atlas_project_ai.multi_agent import (
     MultiAgentConfig,
     SupervisorAgentEngine,
@@ -112,12 +117,32 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config=RAGConfig(hybrid=True, rerank=True, rewrite=True),
         model=chat_model,
     )
+    app.state.mcp_client = None
+    if os.getenv("ATLAS_MCP_ENABLED", "").lower() in {"1", "true", "yes"}:
+        mcp_token = os.getenv("ATLAS_MCP_TOKEN")
+        if not mcp_token:
+            raise RuntimeError(
+                "ATLAS_MCP_TOKEN is required when MCP integration is enabled."
+            )
+        mcp_server = create_atlas_mcp_server(
+            rag_engine=app.state.rag_engine,
+            records_provider=lambda: service.documents,
+        )
+        app.state.mcp_client = AtlasMCPClient(
+            mcp_server,
+            auth_token=mcp_token,
+            granted_scopes=[
+                TOOL_SCOPES["knowledge_search"],
+                TOOL_SCOPES["ticket_lookup"],
+            ],
+        )
     app.state.agent_engine = (
         SupervisorAgentEngine(
             provider=provider,
             rag_engine=app.state.rag_engine,
             records_provider=lambda: service.documents,
             external_write=_external_write,
+            mcp_client=app.state.mcp_client,
             config=MultiAgentConfig(
                 checkpoint_db_path=os.getenv(
                     "ATLAS_AGENT_CHECKPOINT_DB",

@@ -11,6 +11,8 @@ services:
       LLM_TELEMETRY_DB: /app/data/llm_telemetry.db
       ATLAS_CHROMA_PATH: ${ATLAS_CHROMA_PATH:-/app/data/chroma}
       ATLAS_CHROMA_COLLECTION: ${ATLAS_CHROMA_COLLECTION:-atlas_corpus}
+      ATLAS_MCP_ENABLED: ${ATLAS_MCP_ENABLED:-false}
+      ATLAS_MCP_TOKEN: ${ATLAS_MCP_TOKEN:-}
     volumes:
       - atlas-data:/app/data
     healthcheck:

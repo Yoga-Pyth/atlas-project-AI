@@ -3,6 +3,34 @@
 Atlas Copilot is an authenticated RAG application for support documents,
 tickets, and API records.
 
+## Day 17: MCP and Enterprise Tool Integration
+
+Day 17 exposes the Atlas read tools through the standard MCP protocol:
+
+- `knowledge_search` requires `atlas:knowledge:read`.
+- `ticket_lookup` requires `atlas:tickets:read`.
+
+The MCP server does not expose ticket mutation or external-write operations.
+Consequential writes remain in the supervisor approval gate. MCP tool output
+is sanitized before it reaches the agent, and prompt-injection text is blocked.
+
+Enable the in-process MCP client with:
+
+```powershell
+$env:ATLAS_MCP_ENABLED="true"
+$env:ATLAS_MCP_TOKEN="<long-random-secret>"
+uv run dev
+```
+
+Run the standalone MCP stdio server with:
+
+```powershell
+uv run atlas-mcp
+```
+
+Use an MCP host configuration that grants only the scopes needed by the
+workflow. Do not grant write or administrative scopes to read-only agents.
+
 ## Day 16: Supervisor, Specialists & Approval Gates
 
 Day 16 converts Atlas Copilot into a supervisor-led team of specialists.

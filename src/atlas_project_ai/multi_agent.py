@@ -78,12 +78,14 @@ class SupervisorAgentEngine:
         external_write: ExternalWrite,
         *,
         config: MultiAgentConfig | None = None,
+        mcp_client: Any | None = None,
     ) -> None:
         self.provider = provider
         self.rag_engine = rag_engine
         self.records_provider = records_provider
         self.external_write = external_write
         self.config = config or MultiAgentConfig()
+        self.mcp_client = mcp_client
 
     async def run(
         self,
@@ -296,19 +298,28 @@ class SupervisorAgentEngine:
             "Searching the Atlas knowledge base.",
         )
         try:
-            hits, _ = await self.rag_engine.retrieve(
-                state["question"],
-                allowed_record_ids=(
-                    set(state["allowed_record_ids"])
-                    if state["allowed_record_ids"] is not None
-                    else None
-                ),
-            )
-            research = (
-                self.rag_engine._format_context(hits)
-                if hits
-                else "No knowledge-base results found."
-            )
+            if self.mcp_client is not None:
+                research = await self.mcp_client.call_tool(
+                    "knowledge_search",
+                    {
+                        "query": state["question"],
+                        "allowed_record_ids": state["allowed_record_ids"],
+                    },
+                )
+            else:
+                hits, _ = await self.rag_engine.retrieve(
+                    state["question"],
+                    allowed_record_ids=(
+                        set(state["allowed_record_ids"])
+                        if state["allowed_record_ids"] is not None
+                        else None
+                    ),
+                )
+                research = (
+                    self.rag_engine._format_context(hits)
+                    if hits
+                    else "No knowledge-base results found."
+                )
         except Exception as exc:
             research = f"Research failed: {exc}"
         self._emit_graph(
@@ -329,7 +340,16 @@ class SupervisorAgentEngine:
             state["step"],
             "Resolving ticket context and external-write needs.",
         )
-        resolution = self._ticket_lookup(state["question"])
+        if self.mcp_client is not None:
+            resolution = await self.mcp_client.call_tool(
+                "ticket_lookup",
+                {
+                    "query": state["question"],
+                    "allowed_record_ids": state["allowed_record_ids"],
+                },
+            )
+        else:
+            resolution = self._ticket_lookup(state["question"])
         pending_write = self._external_write_request(state["question"])
         self._emit_graph(
             "resolver",

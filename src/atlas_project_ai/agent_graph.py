@@ -91,11 +91,13 @@ class AgentEngine:
         records_provider: Callable[[], list[CorpusRecord]],
         *,
         config: AgentConfig | None = None,
+        mcp_client: Any | None = None,
     ) -> None:
         self.provider = provider
         self.rag_engine = rag_engine
         self.records_provider = records_provider
         self.config = config or AgentConfig()
+        self.mcp_client = mcp_client
 
     async def run(
         self,
@@ -665,6 +667,19 @@ class AgentEngine:
     ) -> tuple[str, list[RetrievalHit], bool]:
         try:
             if action == "knowledge_search":
+                if self.mcp_client is not None:
+                    observation = await self.mcp_client.call_tool(
+                        "knowledge_search",
+                        {
+                            "query": action_input,
+                            "allowed_record_ids": (
+                                sorted(allowed_record_ids)
+                                if allowed_record_ids is not None
+                                else None
+                            ),
+                        },
+                    )
+                    return observation, knowledge_hits, False
                 hits, _ = await self.rag_engine.retrieve(
                     action_input,
                     allowed_record_ids=allowed_record_ids,
@@ -677,6 +692,19 @@ class AgentEngine:
                     False,
                 )
             if action == "ticket_lookup":
+                if self.mcp_client is not None:
+                    observation = await self.mcp_client.call_tool(
+                        "ticket_lookup",
+                        {
+                            "query": action_input,
+                            "allowed_record_ids": (
+                                sorted(allowed_record_ids)
+                                if allowed_record_ids is not None
+                                else None
+                            ),
+                        },
+                    )
+                    return observation, knowledge_hits, False
                 return (
                     self._ticket_lookup(action_input, allowed_record_ids),
                     knowledge_hits,
