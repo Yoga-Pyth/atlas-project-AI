@@ -7,6 +7,8 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from time import perf_counter
+from uuid import uuid4
 
 import httpx
 from dotenv import load_dotenv
@@ -18,6 +20,9 @@ from langchain_openai import ChatOpenAI
 from atlas_project_ai.api.auth import require_bearer_token
 from atlas_project_ai.api.auth import router as auth_router
 from atlas_project_ai.api.schemas import (
+    AgentDecision,
+    AgentMetricsResponse,
+    AgentResponse,
     AskRequest,
     AskResponse,
     ClearMemoryRequest,
@@ -28,6 +33,7 @@ from atlas_project_ai.api.schemas import (
 )
 from atlas_project_ai.api.service import AtlasService
 from atlas_project_ai.api.summarize import router as summarize_router
+from atlas_project_ai.guardrails import sanitize_payload, sanitize_untrusted_text
 from atlas_project_ai.ingest.pipeline import IngestionResult
 from atlas_project_ai.llm.providers import OpenAICompatibleProvider
 from atlas_project_ai.llm.service import Summarizer
@@ -117,6 +123,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         config=RAGConfig(hybrid=True, rerank=True, rewrite=True),
         model=chat_model,
     )
+    app.state.telemetry_store = TelemetryStore(
+        os.getenv("LLM_TELEMETRY_DB", "data/llm_telemetry.db")
+    )
     app.state.mcp_client = None
     if os.getenv("ATLAS_MCP_ENABLED", "").lower() in {"1", "true", "yes"}:
         mcp_token = os.getenv("ATLAS_MCP_TOKEN")
@@ -198,6 +207,23 @@ async def health() -> HealthResponse:
     return HealthResponse(status="ok", service="atlas-copilot", version=app.version)
 
 
+@app.get(
+    "/observability",
+    response_model=AgentMetricsResponse,
+    tags=["system"],
+    dependencies=[Depends(require_bearer_token)],
+)
+async def observability(
+    request: Request,
+    hours: int = Query(default=24, ge=1, le=720),
+) -> AgentMetricsResponse:
+    metrics = await asyncio.to_thread(
+        request.app.state.telemetry_store.agent_metrics,
+        window_hours=hours,
+    )
+    return AgentMetricsResponse.model_validate(metrics)
+
+
 @app.post(
     "/ingest",
     response_model=IngestResponse,
@@ -277,18 +303,23 @@ async def ask(payload: AskRequest) -> AskResponse:
         await asyncio.to_thread(rag_engine.index, service.documents)
         allowed_record_ids = getattr(app.state, "allowed_record_ids", None)
         if allowed_record_ids is not None:
-            return await rag_engine.ask(
+            response = await rag_engine.ask(
                 payload.question,
                 record_type=payload.record_type,
                 source=payload.source,
                 allowed_record_ids=allowed_record_ids,
                 conversation_id=payload.conversation_id,
             )
-        return await rag_engine.ask(
-            payload.question,
-            record_type=payload.record_type,
-            source=payload.source,
-            conversation_id=payload.conversation_id,
+        else:
+            response = await rag_engine.ask(
+                payload.question,
+                record_type=payload.record_type,
+                source=payload.source,
+                conversation_id=payload.conversation_id,
+            )
+        validated_response = AskResponse.model_validate(response)
+        return AskResponse.model_validate(
+            sanitize_payload(validated_response.model_dump(mode="json"))
         )
     except (httpx.HTTPError, KeyError, OSError, RuntimeError, ValueError) as exc:
         raise HTTPException(
@@ -322,6 +353,7 @@ async def ask_stream(payload: AskRequest, request: Request) -> StreamingResponse
             ) from exc
 
     async def events():
+        streamed_tokens: list[str] = []
         try:
             await asyncio.to_thread(rag_engine.index, service.documents)
             allowed_record_ids = getattr(
@@ -337,17 +369,42 @@ async def ask_stream(payload: AskRequest, request: Request) -> StreamingResponse
                 conversation_id=payload.conversation_id,
             ):
                 if event.kind == "token":
-                    yield f"event: token\ndata: {json.dumps(event.value)}\n\n"
+                    streamed_tokens.append(str(event.value))
                 else:
+                    if not isinstance(event.value, AskResponse):
+                        raise TypeError(
+                            "RAG stream completed without an AskResponse."
+                        )
+                    safe_response = sanitize_payload(
+                        event.value.model_dump(mode="json")
+                    )
+                    if streamed_tokens:
+                        yield (
+                            "event: token\ndata: "
+                            + json.dumps(
+                                sanitize_untrusted_text(
+                                    "".join(streamed_tokens)
+                                )
+                            )
+                            + "\n\n"
+                        )
                     yield (
                         "event: done\ndata: "
-                        + event.value.model_dump_json()
+                        + json.dumps(safe_response)
                         + "\n\n"
                     )
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("The grounded answer stream failed")
+            if streamed_tokens:
+                yield (
+                    "event: token\ndata: "
+                    + json.dumps(
+                        sanitize_untrusted_text("".join(streamed_tokens))
+                    )
+                    + "\n\n"
+                )
             yield (
                 "event: error\ndata: "
                 + json.dumps(
@@ -393,6 +450,10 @@ async def agent_stream(payload: AskRequest, request: Request) -> StreamingRespon
             ) from exc
 
     async def events():
+        run_id = str(uuid4())
+        started_at = perf_counter()
+        decisions_by_step: dict[int, AgentDecision] = {}
+        run_status = "error"
         try:
             await asyncio.to_thread(
                 request.app.state.rag_engine.index,
@@ -411,31 +472,50 @@ async def agent_stream(payload: AskRequest, request: Request) -> StreamingRespon
                 resume_from_interrupt=payload.resume_interrupt,
                 approval=payload.approval,
             ):
+                if event.kind == "trace" and isinstance(
+                    event.value,
+                    AgentDecision,
+                ):
+                    decisions_by_step[event.value.step] = event.value
+                elif event.kind == "done" and isinstance(
+                    event.value,
+                    AgentResponse,
+                ):
+                    run_status = event.value.status
+                    if event.value.decision_log:
+                        decisions_by_step = {
+                            decision.step: decision
+                            for decision in event.value.decision_log
+                        }
+                safe_value = json.dumps(
+                    sanitize_payload(event.value.model_dump(mode="json"))
+                )
                 if event.kind == "trace":
                     yield (
                         "event: trace\ndata: "
-                        + event.value.model_dump_json()
+                        + safe_value
                         + "\n\n"
                     )
                 elif event.kind == "graph":
                     yield (
                         "event: graph\ndata: "
-                        + event.value.model_dump_json()
+                        + safe_value
                         + "\n\n"
                     )
                 elif event.kind == "approval":
                     yield (
                         "event: approval\ndata: "
-                        + event.value.model_dump_json()
+                        + safe_value
                         + "\n\n"
                     )
                 else:
                     yield (
                         "event: done\ndata: "
-                        + event.value.model_dump_json()
+                        + safe_value
                         + "\n\n"
                     )
         except asyncio.CancelledError:
+            run_status = "cancelled"
             raise
         except Exception:
             logger.exception("The Atlas agent stream failed")
@@ -451,6 +531,31 @@ async def agent_stream(payload: AskRequest, request: Request) -> StreamingRespon
                 )
                 + "\n\n"
             )
+        finally:
+            try:
+                await asyncio.to_thread(
+                    request.app.state.telemetry_store.record_agent_run,
+                    run_id=run_id,
+                    latency_ms=(perf_counter() - started_at) * 1000,
+                    prompt_tokens=sum(
+                        decision.prompt_tokens
+                        for decision in decisions_by_step.values()
+                    ),
+                    completion_tokens=sum(
+                        decision.completion_tokens
+                        for decision in decisions_by_step.values()
+                    ),
+                    cost_usd=max(
+                        (
+                            decision.estimated_cost_usd
+                            for decision in decisions_by_step.values()
+                        ),
+                        default=0.0,
+                    ),
+                    status=run_status,
+                )
+            except Exception:
+                logger.exception("Could not persist Atlas agent telemetry")
 
     return StreamingResponse(
         events(),

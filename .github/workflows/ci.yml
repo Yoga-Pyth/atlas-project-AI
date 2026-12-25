@@ -1,0 +1,44 @@
+name: CI quality gate
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+
+      - name: Install backend dependencies
+        run: uv sync --locked --all-groups
+
+      - name: Lint backend
+        run: uv run ruff check src test
+
+      - name: Run backend and trajectory evaluation tests
+        run: uv run pytest -q
+
+      - name: Install frontend dependencies
+        run: npm ci --prefix src/frontend
+
+      - name: Run frontend tests and production checks
+        run: npm run build --prefix src/frontend

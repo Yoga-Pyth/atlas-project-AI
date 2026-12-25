@@ -3,8 +3,9 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from atlas_project_ai.guardrails import validate_user_input
 from atlas_project_ai.ingest.schemas import CorpusRecord
 
 
@@ -33,6 +34,18 @@ class HealthResponse(BaseModel):
     version: str
 
 
+class AgentMetricsResponse(BaseModel):
+    window_hours: int
+    run_count: int
+    average_latency_ms: float
+    p95_latency_ms: float
+    prompt_tokens: int
+    completion_tokens: int
+    total_tokens: int
+    cost_usd: float
+    statuses: dict[str, int]
+
+
 class DocumentsResponse(BaseModel):
     total: int
     limit: int
@@ -51,6 +64,11 @@ class AskRequest(BaseModel):
     resume: bool = False
     resume_interrupt: bool = False
     approval: bool | None = None
+
+    @field_validator("question")
+    @classmethod
+    def apply_input_guardrails(cls, value: str) -> str:
+        return validate_user_input(value)
 
 
 class ClearMemoryRequest(BaseModel):

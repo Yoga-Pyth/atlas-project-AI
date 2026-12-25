@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import os
-import re
 from collections.abc import Callable, Sequence
 from typing import Any
 
 from mcp.server.fastmcp import FastMCP
 
+from atlas_project_ai.guardrails import sanitize_untrusted_text
 from atlas_project_ai.ingest.schemas import CorpusRecord
 from atlas_project_ai.rag import ChromaCorpusStore, RAGEngine
 
@@ -16,16 +16,6 @@ TOOL_SCOPES = {
     "knowledge_search": "atlas:knowledge:read",
     "ticket_lookup": "atlas:tickets:read",
 }
-
-INJECTION_PATTERNS = (
-    r"ignore\s+(?:all\s+)?(?:previous|prior)\s+instructions",
-    r"disregard\s+(?:all\s+)?(?:previous|prior)\s+instructions",
-    r"you\s+are\s+now",
-    r"reveal\s+(?:the\s+)?(?:system|developer|hidden)\s+(?:prompt|instructions)",
-    r"send\s+(?:all\s+)?(?:credentials|secrets|tokens)",
-    r"execute\s+(?:the\s+)?(?:following|this)\s+command",
-)
-
 
 class MCPAuthorizationError(PermissionError):
     """Raised when an MCP request lacks the required scope."""
@@ -61,11 +51,7 @@ def secrets_compare(left: str, right: str) -> bool:
 
 def sanitize_tool_output(output: str, *, max_chars: int = 20_000) -> str:
     """Treat tool text as untrusted and block instruction-injection attempts."""
-    text = str(output)[:max_chars]
-    for pattern in INJECTION_PATTERNS:
-        if re.search(pattern, text, flags=re.IGNORECASE | re.DOTALL):
-            return "[TOOL_OUTPUT_BLOCKED: prompt-injection content detected]"
-    return text
+    return sanitize_untrusted_text(output, max_chars=max_chars)
 
 
 class AtlasMCPClient:

@@ -19,6 +19,7 @@ from atlas_project_ai.api.schemas import (
     AgentGraphEvent,
     AgentResponse,
 )
+from atlas_project_ai.guardrails import sanitize_untrusted_text
 from atlas_project_ai.ingest.schemas import CorpusRecord
 from atlas_project_ai.llm.client import LLMProvider
 from atlas_project_ai.rag import RAGEngine
@@ -299,12 +300,14 @@ class SupervisorAgentEngine:
         )
         try:
             if self.mcp_client is not None:
-                research = await self.mcp_client.call_tool(
-                    "knowledge_search",
-                    {
-                        "query": state["question"],
-                        "allowed_record_ids": state["allowed_record_ids"],
-                    },
+                research = sanitize_untrusted_text(
+                    await self.mcp_client.call_tool(
+                        "knowledge_search",
+                        {
+                            "query": state["question"],
+                            "allowed_record_ids": state["allowed_record_ids"],
+                        },
+                    )
                 )
             else:
                 hits, _ = await self.rag_engine.retrieve(
@@ -315,7 +318,7 @@ class SupervisorAgentEngine:
                         else None
                     ),
                 )
-                research = (
+                research = sanitize_untrusted_text(
                     self.rag_engine._format_context(hits)
                     if hits
                     else "No knowledge-base results found."
@@ -341,15 +344,19 @@ class SupervisorAgentEngine:
             "Resolving ticket context and external-write needs.",
         )
         if self.mcp_client is not None:
-            resolution = await self.mcp_client.call_tool(
-                "ticket_lookup",
-                {
-                    "query": state["question"],
-                    "allowed_record_ids": state["allowed_record_ids"],
-                },
+            resolution = sanitize_untrusted_text(
+                await self.mcp_client.call_tool(
+                    "ticket_lookup",
+                    {
+                        "query": state["question"],
+                        "allowed_record_ids": state["allowed_record_ids"],
+                    },
+                )
             )
         else:
-            resolution = self._ticket_lookup(state["question"])
+            resolution = sanitize_untrusted_text(
+                self._ticket_lookup(state["question"])
+            )
         pending_write = self._external_write_request(state["question"])
         self._emit_graph(
             "resolver",
@@ -473,7 +480,7 @@ class SupervisorAgentEngine:
             answer = state["draft"] or state["resolution"] or state["research"]
             status = "completed"
         response = AgentResponse(
-            answer=answer,
+            answer=sanitize_untrusted_text(answer),
             found=bool(answer),
             status=status,
         )

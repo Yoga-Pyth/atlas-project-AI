@@ -8,6 +8,7 @@ import httpx
 from pydantic import ValidationError
 
 from atlas.prompts import CHAT_QA_PROMPT, EXTRACTION_PROMPT
+from atlas_project_ai.guardrails import sanitize_payload, validate_user_input
 from atlas_project_ai.llm.client import LLMProvider, ModelReply
 from atlas_project_ai.llm.schemas import SummaryResult
 from atlas_project_ai.llm.telemetry import TelemetryStore
@@ -70,7 +71,7 @@ class Summarizer:
         """Stream a plain-language answer for the interactive chat UI."""
         system_prompt, user_prompt = CHAT_QA_PROMPT.render(
             context="No external document context is attached.",
-            question=text,
+            question=validate_user_input(text),
         )
         async for token in self.provider.stream(
             system_prompt=system_prompt,
@@ -85,7 +86,13 @@ class Summarizer:
         ticket_id: str | None = None,
     ) -> dict:
         request_id = str(uuid4())
-        estimated_input_tokens = max(1, (len(text) + 3) // 4) + 120
+        safe_text = validate_user_input(text)
+        safe_ticket_id = (
+            validate_user_input(ticket_id)
+            if ticket_id is not None
+            else None
+        )
+        estimated_input_tokens = max(1, (len(safe_text) + 3) // 4) + 120
         estimated_cost = self.calculate_cost(
             estimated_input_tokens,
             self.max_output_tokens,
@@ -94,7 +101,7 @@ class Summarizer:
         if estimated_cost > self.cost_cap_usd:
             self.telemetry.record(
                 request_id=request_id,
-                ticket_id=ticket_id,
+                ticket_id=safe_ticket_id,
                 model=self.model,
                 prompt_tokens=0,
                 completion_tokens=0,
@@ -105,7 +112,7 @@ class Summarizer:
             )
             raise CostLimitExceeded("Estimated model cost exceeds configured limit")
 
-        _, prompt = EXTRACTION_PROMPT.render(ticket=text)
+        _, prompt = EXTRACTION_PROMPT.render(ticket=safe_text)
         total_prompt_tokens = 0
         total_completion_tokens = 0
         last_error = "Invalid model response"
@@ -121,7 +128,7 @@ class Summarizer:
                 except httpx.TimeoutException as exc:
                     self.telemetry.record(
                         request_id=request_id,
-                        ticket_id=ticket_id,
+                        ticket_id=safe_ticket_id,
                         model=self.model,
                         prompt_tokens=total_prompt_tokens,
                         completion_tokens=total_completion_tokens,
@@ -136,7 +143,7 @@ class Summarizer:
                 except httpx.HTTPError as exc:
                     self.telemetry.record(
                         request_id=request_id,
-                        ticket_id=ticket_id,
+                        ticket_id=safe_ticket_id,
                         model=self.model,
                         prompt_tokens=total_prompt_tokens,
                         completion_tokens=total_completion_tokens,
@@ -161,9 +168,12 @@ class Summarizer:
                     )
 
                 result = SummaryResult.model_validate(json.loads(reply.content))
+                result = SummaryResult.model_validate(
+                    sanitize_payload(result.model_dump(mode="json"))
+                )
                 self.telemetry.record(
                     request_id=request_id,
-                    ticket_id=ticket_id,
+                    ticket_id=safe_ticket_id,
                     model=reply.model,
                     prompt_tokens=total_prompt_tokens,
                     completion_tokens=total_completion_tokens,
@@ -185,7 +195,7 @@ class Summarizer:
             except CostLimitExceeded as exc:
                 self.telemetry.record(
                     request_id=request_id,
-                    ticket_id=ticket_id,
+                    ticket_id=safe_ticket_id,
                     model=self.model,
                     prompt_tokens=total_prompt_tokens,
                     completion_tokens=total_completion_tokens,
@@ -211,7 +221,7 @@ class Summarizer:
         )
         self.telemetry.record(
             request_id=request_id,
-            ticket_id=ticket_id,
+            ticket_id=safe_ticket_id,
             model=self.model,
             prompt_tokens=total_prompt_tokens,
             completion_tokens=total_completion_tokens,

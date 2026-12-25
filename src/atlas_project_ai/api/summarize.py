@@ -6,6 +6,7 @@ import json
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 
+from atlas_project_ai.guardrails import sanitize_untrusted_text
 from atlas_project_ai.llm.schemas import SummarizeRequest
 from atlas_project_ai.llm.service import (
     CostLimitExceeded,
@@ -34,13 +35,26 @@ async def stream_chat(payload: SummarizeRequest, request: Request) -> StreamingR
         )
 
     async def events():
+        tokens: list[str] = []
         try:
             async for token in summarizer.stream_answer(payload.text):
-                yield f"event: token\ndata: {json.dumps(token)}\n\n"
+                tokens.append(token)
+            if tokens:
+                yield (
+                    "event: token\ndata: "
+                    + json.dumps(sanitize_untrusted_text("".join(tokens)))
+                    + "\n\n"
+                )
             yield 'event: done\ndata: ""\n\n'
         except asyncio.CancelledError:
             raise
         except Exception:
+            if tokens:
+                yield (
+                    "event: token\ndata: "
+                    + json.dumps(sanitize_untrusted_text("".join(tokens)))
+                    + "\n\n"
+                )
             yield (
                 'event: error\ndata: '
                 + json.dumps(

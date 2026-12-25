@@ -25,6 +25,7 @@ from atlas_project_ai.api.schemas import (
     AgentResponse,
     SourceCitation,
 )
+from atlas_project_ai.guardrails import sanitize_untrusted_text
 from atlas_project_ai.ingest.schemas import CorpusRecord
 from atlas_project_ai.llm.client import LLMProvider
 from atlas_project_ai.rag import RAGEngine, RetrievalHit
@@ -362,7 +363,9 @@ class AgentEngine:
             )
 
         if decision.action == "final":
-            answer = decision.answer or decision.action_input
+            answer = sanitize_untrusted_text(
+                decision.answer or decision.action_input
+            )
             if not answer:
                 decision = decision.model_copy(
                     update={
@@ -377,7 +380,10 @@ class AgentEngine:
                     "The final decision omitted an answer.",
                 )
             decision = decision.model_copy(
-                update={"termination_reason": "final_answer"}
+                update={
+                    "answer": answer,
+                    "termination_reason": "final_answer",
+                }
             )
             return self._completed_decision_state(
                 state,
@@ -687,7 +693,9 @@ class AgentEngine:
                 if not hits:
                     return "No knowledge-base results found.", knowledge_hits, False
                 return (
-                    self.rag_engine._format_context(hits),
+                    sanitize_untrusted_text(
+                        self.rag_engine._format_context(hits)
+                    ),
                     hits,
                     False,
                 )
@@ -706,7 +714,9 @@ class AgentEngine:
                     )
                     return observation, knowledge_hits, False
                 return (
-                    self._ticket_lookup(action_input, allowed_record_ids),
+                    sanitize_untrusted_text(
+                        self._ticket_lookup(action_input, allowed_record_ids)
+                    ),
                     knowledge_hits,
                     False,
                 )

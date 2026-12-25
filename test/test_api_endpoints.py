@@ -103,7 +103,7 @@ def test_chat_stream_emits_tokens_and_completion():
         async def stream_answer(self, text):
             assert text == "A valid ticket description for streaming."
             yield "A streamed "
-            yield "answer."
+            yield "answer for agent@example.com"
 
     with TestClient(app, headers=AUTH_HEADERS) as client:
         app.state.summarizer = FakeSummarizer()
@@ -114,12 +114,15 @@ def test_chat_stream_emits_tokens_and_completion():
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
-    assert 'event: token\ndata: "A streamed "' in response.text
-    assert 'event: token\ndata: "answer."' in response.text
+    assert (
+        'event: token\ndata: "A streamed answer for [REDACTED_EMAIL]"'
+        in response.text
+    )
+    assert "agent@example.com" not in response.text
     assert 'event: done\ndata: ""' in response.text
 
 
-def test_agent_stream_emits_trace_and_completion():
+def test_agent_stream_emits_trace_and_completion(monkeypatch, tmp_path):
     class FakeAgent:
         async def stream(
             self,
@@ -137,6 +140,20 @@ def test_agent_stream_emits_trace_and_completion():
             assert resume_from_checkpoint is False
             assert resume_from_interrupt is False
             assert approval is None
+            yield AgentStreamEvent(
+                "trace",
+                AgentDecision(
+                    step=1,
+                    thought="Search the knowledge base.",
+                    action="knowledge_search",
+                    action_input="ticket",
+                    observation="A relevant document was found.",
+                    prompt_tokens=10,
+                    completion_tokens=10,
+                    total_tokens=20,
+                    estimated_cost_usd=0.001,
+                ),
+            )
             yield AgentStreamEvent(
                 "trace",
                 AgentDecision(
@@ -181,6 +198,10 @@ def test_agent_stream_emits_trace_and_completion():
                 ),
             )
 
+    monkeypatch.setenv(
+        "LLM_TELEMETRY_DB",
+        str(tmp_path / "agent-telemetry.sqlite"),
+    )
     with TestClient(app, headers=AUTH_HEADERS) as client:
         app.state.agent_engine = FakeAgent()
         app.state.rag_engine = type(
@@ -195,13 +216,35 @@ def test_agent_stream_emits_trace_and_completion():
 
     assert response.status_code == 200
     assert 'event: trace\ndata: {' in response.text
-    assert '"thought":"Search the knowledge base."' in response.text
+    assert '"thought": "Search the knowledge base."' in response.text
     assert 'event: graph\ndata: {' in response.text
-    assert '"status":"completed"' in response.text
+    assert '"status": "completed"' in response.text
     assert 'event: approval\ndata: {' in response.text
-    assert '"target":"ticket:1001"' in response.text
+    assert '"target": "ticket:1001"' in response.text
     assert 'event: done\ndata: {' in response.text
-    assert '"status":"completed"' in response.text
+    assert '"status": "completed"' in response.text
+    metrics = app.state.telemetry_store.agent_metrics()
+    assert metrics["run_count"] == 1
+    assert metrics["total_tokens"] == 20
+    assert metrics["cost_usd"] == 0.001
+
+
+def test_observability_endpoint_is_authenticated_and_returns_metrics(
+    monkeypatch,
+    tmp_path,
+):
+    monkeypatch.setenv(
+        "LLM_TELEMETRY_DB",
+        str(tmp_path / "observability.sqlite"),
+    )
+    with TestClient(app) as client:
+        unauthorized = client.get("/observability")
+        authorized = client.get("/observability?hours=24", headers=AUTH_HEADERS)
+
+    assert unauthorized.status_code == 401
+    assert authorized.status_code == 200
+    assert authorized.json()["run_count"] == 0
+    assert authorized.json()["total_tokens"] == 0
 
 
 def test_chat_stream_preserves_partial_answer_on_failure():
@@ -236,6 +279,7 @@ def test_openapi_schema_is_published():
     assert "/documents" in schema["paths"]
     assert "/ask" in schema["paths"]
     assert "/agent/stream" in schema["paths"]
+    assert "/observability" in schema["paths"]
     assert "/auth/validate" in schema["paths"]
     assert "/chat/stream" in schema["paths"]
     assert schema["components"]["securitySchemes"]["HTTPBearer"] == {

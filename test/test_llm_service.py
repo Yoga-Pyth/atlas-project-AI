@@ -260,6 +260,68 @@ async def test_provider_timeout_is_translated(telemetry):
         await summarizer.summarize("Customer reports duplicate billing.")
 
 
+def test_agent_metrics_aggregate_usage_latency_cost_and_status(telemetry):
+    telemetry.record_agent_run(
+        run_id="run-one",
+        latency_ms=100,
+        prompt_tokens=12,
+        completion_tokens=8,
+        cost_usd=0.001,
+        status="completed",
+    )
+    telemetry.record_agent_run(
+        run_id="run-two",
+        latency_ms=300,
+        prompt_tokens=20,
+        completion_tokens=10,
+        cost_usd=0.002,
+        status="failed",
+    )
+
+    metrics = telemetry.agent_metrics(window_hours=24)
+
+    assert metrics["run_count"] == 2
+    assert metrics["average_latency_ms"] == 200
+    assert metrics["p95_latency_ms"] == 300
+    assert metrics["total_tokens"] == 50
+    assert metrics["cost_usd"] == 0.003
+    assert metrics["statuses"] == {"completed": 1, "failed": 1}
+
+
+@pytest.mark.asyncio
+async def test_summarization_redacts_pii_before_prompt_and_in_result(telemetry):
+    class InspectingProvider:
+        async def generate(self, *, system_prompt, user_prompt, max_tokens):
+            assert "agent@example.com" not in user_prompt
+            return ModelReply(
+                content=json.dumps(
+                    {
+                        "severity": "low",
+                        "category": "account",
+                        "entities": ["agent@example.com"],
+                        "summary": "Contact agent@example.com for follow-up.",
+                    }
+                ),
+                prompt_tokens=10,
+                completion_tokens=5,
+                model="fake-model",
+            )
+
+    summarizer = Summarizer(
+        provider=InspectingProvider(),  # type: ignore[arg-type]
+        telemetry=telemetry,
+        model="fake-model",
+    )
+
+    result = await summarizer.summarize(
+        "The customer requests account follow-up. Contact agent@example.com."
+    )
+
+    assert "agent@example.com" not in result["summary"]
+    assert result["summary"].count("[REDACTED_EMAIL]") == 1
+    assert result["entities"] == ["[REDACTED_EMAIL]"]
+
+
 @pytest.mark.asyncio
 async def test_provider_network_error_is_translated(telemetry):
     request = httpx.Request("POST", "https://llm.example.test/chat/completions")
